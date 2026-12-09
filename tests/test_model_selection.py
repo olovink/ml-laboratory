@@ -9,6 +9,7 @@ from ml_lab.model_selection import (
     StratifiedKFold,
     cross_validate,
     grid_search,
+    repeated_cross_validate,
 )
 from ml_lab.preprocessing import StandardScaler
 
@@ -49,6 +50,25 @@ def test_cross_validate_classification_returns_fold_metrics() -> None:
     for values in scores.values():
         assert values.shape == (5,)
         assert np.all(values >= 0)
+    assert np.mean(scores["accuracy"]) > 0.9
+
+
+def test_repeated_cross_validate_concatenates_folds() -> None:
+    from sklearn.datasets import load_iris
+
+    iris = load_iris()
+    scores = repeated_cross_validate(
+        KNNClassifierScratch(k=3),
+        iris.data,
+        iris.target,
+        cv=3,
+        n_repeats=2,
+        task="classification",
+        preprocess_factory=StandardScaler,
+        random_state=0,
+    )
+    for values in scores.values():
+        assert values.shape == (6,)
     assert np.mean(scores["accuracy"]) > 0.9
 
 

@@ -17,6 +17,26 @@ def check_X(X: np.ndarray | list[list[float]] | list[float]) -> np.ndarray:
     return arr
 
 
+def as_2d(X: object) -> np.ndarray:
+    """Return X as a two-dimensional array without coercing dtypes.
+
+    Accepts NumPy arrays and pandas DataFrames/Series. Missing values and
+    non-numeric dtypes are preserved, so this is suitable for imputers and
+    encoders that run before numeric conversion.
+    """
+    if hasattr(X, "to_numpy"):
+        arr = X.to_numpy()  # type: ignore[union-attr]
+    else:
+        arr = np.asarray(X)
+    if arr.ndim == 1:
+        arr = arr.reshape(-1, 1)
+    if arr.ndim != 2:
+        raise ValueError("X must be a one-dimensional or two-dimensional array")
+    if arr.shape[0] == 0:
+        raise ValueError("X must not be empty")
+    return arr
+
+
 def check_y(y: np.ndarray | list[int] | list[float], n_samples: int | None = None) -> np.ndarray:
     arr = np.asarray(y)
     if arr.ndim != 1:
@@ -65,7 +85,7 @@ class StandardScaler:
             raise ValueError("Number of features does not match fit")
         return (X_arr - self.mean_) / self.scale_
 
-    def fit_transform(self, X: np.ndarray | list[list[float]]) -> np.ndarray:
+    def fit_transform(self, X: np.ndarray | list[list[float]], y: object = None) -> np.ndarray:
         return self.fit(X).transform(X)
 
     def inverse_transform(self, X: np.ndarray | list[list[float]]) -> np.ndarray:

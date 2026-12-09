@@ -1,0 +1,20 @@
+[data]
+classification_dataset = "iris"
+regression_dataset = "diabetes"
+clustering_dataset = "synthetic"
+
+[evaluation]
+cv_folds = 5
+n_repeats = 3
+test_size = 0.25
+confidence = 0.95
+
+[benchmark]
+datasets = ["iris", "wine", "breast_cancer"]
+n_repeats = 3
+
+[run]
+reports_dir = "reports"
+random_seed = 42
+track_runs = true
+save_models = true

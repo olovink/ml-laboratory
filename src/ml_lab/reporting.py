@@ -43,11 +43,14 @@ def _markdown_table(headers: list[str], rows: list[list[Any]]) -> str:
     return "\n".join(lines)
 
 
-def _cv_cell(row: dict[str, Any], mean_key: str, std_key: str) -> str:
+def _cv_cell(row: dict[str, Any], mean_key: str, ci_key: str) -> str:
     mean = row.get(mean_key)
     if mean is None or not isinstance(mean, int | float) or not math.isfinite(float(mean)):
         return "-"
-    return f"{_fmt(mean)} ± {_fmt(row.get(std_key))}"
+    ci = row.get(ci_key)
+    if ci is None or not isinstance(ci, int | float) or not math.isfinite(float(ci)):
+        return _fmt(mean)
+    return f"{_fmt(mean)} ± {_fmt(ci)}"
 
 
 def _cv_or_holdout(row: dict[str, Any], cv_key: str, holdout_key: str, default: float) -> float:
@@ -72,7 +75,7 @@ def render_classification_section(summary: dict[str, Any], reports_dir: Path) ->
             _fmt(r.get("accuracy")),
             _fmt(r.get("f1_macro")),
             _fmt(r.get("roc_auc_holdout")),
-            _cv_cell(r, "cv_f1_macro_mean", "cv_f1_macro_std"),
+            _cv_cell(r, "cv_f1_macro_mean", "cv_f1_macro_ci"),
             _fmt(r.get("fit_time_seconds"), 3),
             _fmt(r.get("predict_time_seconds"), 3),
         ]
@@ -97,7 +100,9 @@ def render_classification_section(summary: dict[str, Any], reports_dir: Path) ->
         ),
         "",
         "Train/test split: 75% / 25%, `random_state=42`, `stratify=y`. "
-        f"In addition, {summary.get('cv_folds', 5)}-fold stratified cross-validation is run on the training set. "
+        f"In addition, repeated {summary.get('cv_folds', 5)}-fold stratified cross-validation "
+        f"({summary.get('n_repeats', 3)} repeats) is run on the training set; "
+        f"the table shows the mean and the half-width of the {int(float(summary.get('confidence', 0.95)) * 100)}% confidence interval. "
         "Features are scaled with `StandardScaler` fitted on the training set only "
         "(and inside each CV fold).",
         "",
@@ -120,7 +125,7 @@ def render_classification_section(summary: dict[str, Any], reports_dir: Path) ->
             f"Holdout accuracy={_fmt(best.get('accuracy'))}, "
             f"F1 macro={_fmt(best.get('f1_macro'))}, "
             f"ROC AUC={_fmt(best.get('roc_auc_holdout'))}, "
-            f"CV F1 macro={_fmt(best.get('cv_f1_macro_mean'))} ± {_fmt(best.get('cv_f1_macro_std'))}."
+            f"CV F1 macro={_fmt(best.get('cv_f1_macro_mean'))} ± {_fmt(best.get('cv_f1_macro_ci'))}."
         ),
         "",
     ]
@@ -157,7 +162,7 @@ def render_regression_section(summary: dict[str, Any], reports_dir: Path) -> str
             _fmt(r.get("mae")),
             _fmt(r.get("rmse")),
             _fmt(r.get("r2")),
-            _cv_cell(r, "cv_rmse_mean", "cv_rmse_std"),
+            _cv_cell(r, "cv_rmse_mean", "cv_rmse_ci"),
             _fmt(r.get("fit_time_seconds"), 3),
         ]
         for r in ok_results
@@ -174,7 +179,9 @@ def render_regression_section(summary: dict[str, Any], reports_dir: Path) -> str
         ),
         "",
         "Train/test split: 75% / 25%, `random_state=42`. "
-        f"{summary.get('cv_folds', 5)}-fold cross-validation is run on the training set. "
+        f"Repeated {summary.get('cv_folds', 5)}-fold cross-validation "
+        f"({summary.get('n_repeats', 3)} repeats) is run on the training set; "
+        f"the table shows the mean and the half-width of the {int(float(summary.get('confidence', 0.95)) * 100)}% confidence interval. "
         "Features are scaled with `StandardScaler` fitted on the training set only "
         "(and inside each CV fold). The target is not scaled.",
         "",
@@ -185,7 +192,7 @@ def render_regression_section(summary: dict[str, Any], reports_dir: Path) -> str
             f"`{summary.get('best_model_name', '-')}`. "
             f"Holdout RMSE={_fmt(best.get('rmse'))}, R²={_fmt(best.get('r2'))}, "
             f"MAE={_fmt(best.get('mae'))}, "
-            f"CV RMSE={_fmt(best.get('cv_rmse_mean'))} ± {_fmt(best.get('cv_rmse_std'))}."
+            f"CV RMSE={_fmt(best.get('cv_rmse_mean'))} ± {_fmt(best.get('cv_rmse_ci'))}."
         ),
         "",
     ]
@@ -288,19 +295,46 @@ def render_benchmark_section(summary: dict[str, Any], reports_dir: Path) -> str:
         ]
         for position, row in enumerate(ranking)
     ]
+    significance = summary.get("significance") or {}
+    friedman = significance.get("friedman") or {}
     lines = [
         "## 4. Multi-dataset benchmark",
         "",
         f"Datasets: {', '.join(summary.get('datasets', []))}. "
-        f"{summary.get('cv_folds', 5)}-fold stratified CV with scaling inside each fold. "
+        f"Repeated {summary.get('cv_folds', 5)}-fold stratified CV "
+        f"({summary.get('n_repeats', 3)} repeats) with scaling inside each fold. "
         "Models are ranked per dataset and then averaged (lower mean rank is better).",
         "",
-        _markdown_table(["#", "Model", "Mean rank", "Mean F1 macro"], rows),
-        "",
     ]
-    heatmap = summary.get("figures", {}).get("heatmap")
-    if heatmap:
-        lines.extend([f"![Benchmark heatmap]({_rel(heatmap, reports_dir)})", ""])
+    if friedman:
+        lines.extend(
+            [
+                f"Friedman test: chi-square={_fmt(friedman.get('statistic'))}, "
+                f"p={_fmt(friedman.get('p_value'))} "
+                f"({friedman.get('n_datasets', '-')} datasets, "
+                f"{friedman.get('n_models', '-')} models).",
+                "",
+                "Pairwise two-sided Wilcoxon with Holm correction: `*` in the "
+                "significance heatmap marks adjusted p < 0.05.",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            _markdown_table(["#", "Model", "Mean rank", "Mean F1 macro"], rows),
+            "",
+        ]
+    )
+    figures = summary.get("figures", {})
+    if "heatmap" in figures:
+        lines.extend([f"![Benchmark heatmap]({_rel(figures['heatmap'], reports_dir)})", ""])
+    if "significance" in figures:
+        lines.extend(
+            [
+                f"![Significance heatmap]({_rel(figures['significance'], reports_dir)})",
+                "",
+            ]
+        )
     return "\n".join(lines)
 
 
@@ -323,6 +357,27 @@ def render_eda_section(eda_paths: list[Path], reports_dir: Path) -> str:
     return "\n".join(lines)
 
 
+def render_environment_section(environment: dict[str, Any] | None) -> str:
+    if not environment:
+        return ""
+    git = environment.get("git") or {}
+    packages = environment.get("packages") or {}
+    dirty = " (dirty)" if git.get("dirty") else ""
+    lines = [
+        "## Run environment",
+        "",
+        f"- Timestamp: {environment.get('timestamp', '-')}",
+        f"- Python: {environment.get('python', '-')}",
+        f"- Platform: {environment.get('platform', '-')}",
+        f"- Git: {git.get('short_commit') or 'n/a'} ({git.get('branch') or 'n/a'}){dirty}",
+    ]
+    lines.extend(
+        f"- {name}: {version if version is not None else 'not installed'}"
+        for name, version in packages.items()
+    )
+    return "\n".join(lines)
+
+
 def render_full_report(
     reports_dir: Path,
     classification: dict[str, Any],
@@ -330,6 +385,7 @@ def render_full_report(
     clustering: dict[str, Any],
     benchmark: dict[str, Any] | None = None,
     eda_paths: list[Path] | None = None,
+    environment: dict[str, Any] | None = None,
 ) -> Path:
     reports_dir.mkdir(parents=True, exist_ok=True)
     eda_paths = eda_paths or []
@@ -348,9 +404,9 @@ def render_full_report(
         "",
         "## Key findings",
         "",
-        f"- Best classification model on Iris by CV F1 macro: `{best_classification}`.",
-        f"- Best regression model on Diabetes by CV RMSE: `{best_regression}`.",
-        f"- Best clustering model on synthetic blobs by silhouette: `{best_clustering}`.",
+        f"- Best classification model on {classification.get('dataset', '-')} by CV F1 macro: `{best_classification}`.",
+        f"- Best regression model on {regression.get('dataset', '-')} by CV RMSE: `{best_regression}`.",
+        f"- Best clustering model on {clustering.get('dataset', '-')} by silhouette: `{best_clustering}`.",
         (
             f"- Best model in the multi-dataset benchmark: `{benchmark.get('top_model')}`."
             if benchmark and benchmark.get("top_model")
@@ -359,6 +415,8 @@ def render_full_report(
         "- Scratch models are implemented with NumPy; scikit-learn baselines are included as independent checks.",
         "- Models are compared on identical train/test splits and identical feature scaling.",
         "- Individual model failures are not hidden: they are listed in tables and JSON reports.",
+        "",
+        render_environment_section(environment),
         "",
         render_eda_section(eda_paths, reports_dir),
         "",

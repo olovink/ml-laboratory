@@ -8,13 +8,15 @@ import pandas as pd
 
 from ..datasets import load_classification_dataset
 from ..jsonutil import write_json
-from ..model_selection import cross_validate
-from ..plotting import plot_benchmark_heatmap
+from ..model_selection import repeated_cross_validate
+from ..plotting import plot_benchmark_heatmap, plot_significance_heatmap
 from ..preprocessing import StandardScaler
+from ..stat_tools import confidence_interval, friedman_test, pairwise_wilcoxon
 from .classification import build_classification_models
 
 DEFAULT_DATASETS = ("iris", "wine", "breast_cancer")
 CV_FOLDS = 5
+N_REPEATS = 3
 
 
 def _markdown_table(headers: list[str], rows: list[list[str]]) -> str:
@@ -31,8 +33,10 @@ def run_benchmark_experiment(
     reports_dir: Path = Path("reports"),
     random_state: int = 42,
     cv_folds: int = CV_FOLDS,
+    n_repeats: int = N_REPEATS,
+    confidence: float = 0.95,
 ) -> dict[str, Any]:
-    """Compare every classification model across several datasets with CV."""
+    """Compare every classification model across several datasets with repeated CV."""
     dataset_names = [str(name) for name in datasets]
     rows: list[dict[str, Any]] = []
     for dataset_name in dataset_names:
@@ -47,23 +51,30 @@ def run_benchmark_experiment(
                 "error": "",
                 "accuracy_mean": float("nan"),
                 "accuracy_std": float("nan"),
+                "accuracy_ci": float("nan"),
                 "f1_macro_mean": float("nan"),
                 "f1_macro_std": float("nan"),
+                "f1_macro_ci": float("nan"),
             }
             try:
-                scores = cross_validate(
+                scores = repeated_cross_validate(
                     model,
                     X,
                     y,
                     cv=cv_folds,
+                    n_repeats=n_repeats,
                     task="classification",
                     preprocess_factory=StandardScaler,
                     random_state=random_state,
                 )
-                row["accuracy_mean"] = float(np.mean(scores["accuracy"]))
-                row["accuracy_std"] = float(np.std(scores["accuracy"]))
-                row["f1_macro_mean"] = float(np.mean(scores["f1_macro"]))
-                row["f1_macro_std"] = float(np.std(scores["f1_macro"]))
+                accuracy_interval = confidence_interval(scores["accuracy"], confidence)
+                f1_interval = confidence_interval(scores["f1_macro"], confidence)
+                row["accuracy_mean"] = accuracy_interval["mean"]
+                row["accuracy_std"] = accuracy_interval["std"]
+                row["accuracy_ci"] = accuracy_interval["half_width"]
+                row["f1_macro_mean"] = f1_interval["mean"]
+                row["f1_macro_std"] = f1_interval["std"]
+                row["f1_macro_ci"] = f1_interval["half_width"]
             except Exception as exc:
                 row["status"] = "error"
                 row["error"] = f"{type(exc).__name__}: {exc}"
@@ -78,69 +89,158 @@ def run_benchmark_experiment(
 
     pivot = results_df.pivot(index="model", columns="dataset", values="f1_macro_mean")
     pivot = pivot.reindex(columns=[name for name in dataset_names if name in pivot.columns])
-    ranks = pivot.rank(axis=0, ascending=False, method="min")
-    ranking = pd.DataFrame(
-        {
-            "mean_rank": ranks.mean(axis=1),
-            "mean_f1_macro": pivot.mean(axis=1),
+    pivot_ci = results_df.pivot(index="model", columns="dataset", values="f1_macro_ci")
+    pivot_ci = pivot_ci.reindex(columns=list(pivot.columns))
+    complete = pivot.dropna(axis=0, how="any").dropna(axis=1, how="any")
+
+    significance: dict[str, Any] | None = None
+    p_matrix: np.ndarray | None = None
+    model_order: list[str] = []
+    if complete.shape[0] >= 2 and complete.shape[1] >= 2:
+        model_order = list(complete.index)
+        score_matrix = complete.to_numpy(dtype=float)  # models x datasets
+        friedman = friedman_test(score_matrix.T)  # datasets x models
+        pairwise = pairwise_wilcoxon(score_matrix.T)
+        mean_ranks = np.asarray(friedman["mean_ranks"], dtype=float)
+        ranking = pd.DataFrame(
+            {
+                "mean_rank": mean_ranks,
+                "mean_f1_macro": complete.mean(axis=1).to_numpy(),
+            },
+            index=model_order,
+        ).sort_values(["mean_rank", "mean_f1_macro"], ascending=[True, False])
+        ranking.index.name = "model"
+        p_matrix = np.asarray(pairwise["adjusted_p_values"], dtype=float)
+        pair_rows = [
+            {
+                "model_a": model_order[int(pair["model_a"])],
+                "model_b": model_order[int(pair["model_b"])],
+                "raw_p": float(pair["raw_p"]),
+                "adjusted_p": float(pair["adjusted_p"]),
+            }
+            for pair in pairwise["pairs"]
+        ]
+        pd.DataFrame(p_matrix, index=model_order, columns=model_order).to_csv(
+            reports_dir / "benchmark_significance.csv"
+        )
+        significance = {
+            "friedman": {
+                "statistic": float(friedman["statistic"]),
+                "p_value": float(friedman["p_value"]),
+                "n_datasets": int(friedman["n_datasets"]),
+                "n_models": int(friedman["n_models"]),
+            },
+            "pairwise_wilcoxon_holm": pair_rows,
+            "correction": "holm",
+            "confidence": confidence,
         }
-    ).sort_values(["mean_rank", "mean_f1_macro"], ascending=[True, False])
+        write_json(reports_dir / "benchmark_significance.json", significance)
+    else:
+        ranking = pd.DataFrame(
+            {
+                "mean_rank": float("nan"),
+                "mean_f1_macro": pivot.mean(axis=1),
+            }
+        ).sort_values("mean_f1_macro", ascending=False)
+        ranking.index.name = "model"
+
     ranking_csv = reports_dir / "benchmark_ranking.csv"
     ranking.to_csv(ranking_csv, index_label="model")
 
-    model_order = list(ranking.index)
-    dataset_order = list(pivot.columns)
-    matrix = pivot.loc[model_order, dataset_order].to_numpy(dtype=float)
+    heatmap_models = list(ranking.index)
+    heatmap_datasets = list(pivot.columns)
+    heatmap_matrix = pivot.loc[heatmap_models, heatmap_datasets].to_numpy(dtype=float)
     heatmap_path = plot_benchmark_heatmap(
-        model_order,
-        dataset_order,
-        matrix,
+        heatmap_models,
+        heatmap_datasets,
+        heatmap_matrix,
         figures_dir / "benchmark_f1_heatmap.png",
+        title=f"Repeated {cv_folds}x{n_repeats} CV F1 macro",
     )
+    figure_paths = {"heatmap": str(heatmap_path)}
+    if p_matrix is not None and len(model_order) >= 2:
+        significance_path = plot_significance_heatmap(
+            model_order,
+            p_matrix,
+            figures_dir / "benchmark_significance.png",
+        )
+        figure_paths["significance"] = str(significance_path)
 
     ranking_rows = [
         [
-            str(i + 1),
+            str(position + 1),
             str(model),
             f"{ranking.loc[model, 'mean_rank']:.2f}",
             f"{ranking.loc[model, 'mean_f1_macro']:.4f}",
         ]
-        for i, model in enumerate(ranking.index)
+        for position, model in enumerate(ranking.index)
     ]
     matrix_rows = [
-        [str(model)] + [f"{value:.4f}" for value in row]
-        for model, row in zip(model_order, matrix, strict=True)
+        [str(model)] + [f"{mean:.4f} ± {ci:.4f}" for mean, ci in zip(row, ci_row, strict=True)]
+        for model, row, ci_row in zip(
+            heatmap_models,
+            heatmap_matrix,
+            pivot_ci.loc[heatmap_models, heatmap_datasets].to_numpy(dtype=float),
+            strict=True,
+        )
     ]
-    markdown = "\n".join(
+    markdown_lines = [
+        "# Benchmark: classification models across datasets",
+        "",
+        f"Datasets: {', '.join(heatmap_datasets)}. "
+        f"Repeated {cv_folds}-fold stratified CV with {n_repeats} repeats, "
+        f"`StandardScaler` fitted inside each fold, "
+        f"{int(confidence * 100)}% confidence intervals, `random_state={random_state}`.",
+        "",
+    ]
+    if significance is not None:
+        friedman = significance["friedman"]
+        markdown_lines.extend(
+            [
+                f"Friedman test: chi-square={friedman['statistic']:.4f}, "
+                f"p={friedman['p_value']:.4g} "
+                f"({friedman['n_datasets']} datasets, {friedman['n_models']} models).",
+                "",
+                "Pairwise two-sided Wilcoxon with Holm correction is shown in the "
+                "significance heatmap (`*` marks adjusted p < 0.05).",
+                "",
+            ]
+        )
+    markdown_lines.extend(
         [
-            "# Benchmark: classification models across datasets",
-            "",
-            f"Datasets: {', '.join(dataset_order)}. "
-            f"{cv_folds}-fold stratified cross-validation, `StandardScaler` fitted inside each fold, `random_state={random_state}`.",
-            "",
             "## Ranking (by mean rank across datasets)",
             "",
             _markdown_table(["#", "Model", "Mean rank", "Mean F1 macro"], ranking_rows),
             "",
-            "## F1 macro matrix",
+            "## F1 macro matrix (mean ± 95% CI half-width)",
             "",
-            _markdown_table(["Model", *dataset_order], matrix_rows),
+            _markdown_table(["Model", *heatmap_datasets], matrix_rows),
             "",
-            "![F1 macro heatmap](figures/benchmark_f1_heatmap.png)",
+            f"![F1 macro heatmap](figures/{Path(figure_paths['heatmap']).name})",
             "",
         ]
     )
+    if "significance" in figure_paths:
+        markdown_lines.extend(
+            [
+                f"![Significance heatmap](figures/{Path(figure_paths['significance']).name})",
+                "",
+            ]
+        )
     markdown_path = reports_dir / "benchmark.md"
-    markdown_path.write_text(markdown, encoding="utf-8")
+    markdown_path.write_text("\n".join(markdown_lines), encoding="utf-8")
 
     summary = {
-        "datasets": dataset_order,
+        "datasets": heatmap_datasets,
         "cv_folds": cv_folds,
+        "n_repeats": n_repeats,
+        "confidence": confidence,
         "random_state": random_state,
         "results": rows,
         "ranking": ranking.reset_index().to_dict(orient="records"),
         "top_model": str(ranking.index[0]) if len(ranking) else None,
-        "figures": {"heatmap": str(heatmap_path)},
+        "significance": significance,
+        "figures": figure_paths,
         "results_csv": str(results_csv),
         "ranking_csv": str(ranking_csv),
         "markdown": str(markdown_path),

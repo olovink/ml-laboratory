@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import time
+import copy
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +9,6 @@ import pandas as pd
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
@@ -19,24 +18,22 @@ from ..datasets import load_classification_dataset
 from ..jsonutil import write_json
 from ..knn import KNNClassifierScratch
 from ..linear_model import LogisticRegressionScratch
-from ..metrics import (
-    classification_metrics,
-    classification_report,
-    confusion_matrix,
-    roc_auc_score,
-)
-from ..model_selection import cross_validate
+from ..metrics import classification_report, confusion_matrix
 from ..naive_bayes import GaussianNBScratch
 from ..neural_network import MLPClassifierScratch
+from ..pipeline import Pipeline
 from ..plotting import (
     plot_confusion_matrix,
     plot_metric_comparison,
     plot_roc_curves,
 )
 from ..preprocessing import StandardScaler
+from ..tracking import save_model
 from ..tree import DecisionTreeClassifierScratch
+from .core import evaluate_models
 
 CV_FOLDS = 5
+N_REPEATS = 3
 
 
 def build_classification_models(random_state: int = 42) -> list[tuple[str, Any]]:
@@ -85,101 +82,53 @@ def build_classification_models(random_state: int = 42) -> list[tuple[str, Any]]
     ]
 
 
-def _nan_metrics() -> dict[str, float]:
-    return {
-        "accuracy": float("nan"),
-        "precision_macro": float("nan"),
-        "recall_macro": float("nan"),
-        "f1_macro": float("nan"),
-        "roc_auc_holdout": float("nan"),
-        "cv_accuracy_mean": float("nan"),
-        "cv_accuracy_std": float("nan"),
-        "cv_f1_macro_mean": float("nan"),
-        "cv_f1_macro_std": float("nan"),
-    }
-
-
 def run_classification_experiment(
     dataset_name: str = "iris",
     reports_dir: Path = Path("reports"),
     random_state: int = 42,
     cv_folds: int = CV_FOLDS,
+    n_repeats: int = N_REPEATS,
+    confidence: float = 0.95,
+    save_best_model: bool = True,
 ) -> dict[str, Any]:
     dataset = load_classification_dataset(dataset_name)
     X = np.asarray(dataset.X, dtype=float)
     y = np.asarray(dataset.y, dtype=int)
     target_names = dataset.target_names or [f"class_{i}" for i in range(len(np.unique(y)))]
     n_classes = len(np.unique(y))
+    models = build_classification_models(random_state)
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.25, random_state=random_state, stratify=y
+    evaluation = evaluate_models(
+        models,
+        X,
+        y,
+        "classification",
+        cv_folds=cv_folds,
+        n_repeats=n_repeats,
+        random_state=random_state,
+        test_size=0.25,
+        preprocess_factory=StandardScaler,
+        confidence=confidence,
     )
-    scaler = StandardScaler()
-    X_train_s = scaler.fit_transform(X_train)
-    X_test_s = scaler.transform(X_test)
-
-    results: list[dict[str, Any]] = []
-    predictions_by_model: dict[str, np.ndarray] = {}
-    proba_by_model: dict[str, np.ndarray] = {}
-    for name, model in build_classification_models(random_state):
-        row: dict[str, Any] = {
+    y_test = evaluation["y_test"]
+    results = [
+        {
             "dataset": dataset.name,
-            "model": name,
-            "n_train": len(X_train),
-            "n_test": len(X_test),
-            "n_features": X.shape[1],
-            "n_classes": n_classes,
-            "status": "ok",
-            "error": "",
-            "cv_error": "",
-            **_nan_metrics(),
-            "fit_time_seconds": float("nan"),
-            "predict_time_seconds": float("nan"),
+            "n_train": len(evaluation["y_train"]),
+            "n_test": len(y_test),
+            "n_features": int(X.shape[1]),
+            "n_classes": int(n_classes),
+            **row,
         }
-        try:
-            start = time.perf_counter()
-            model.fit(X_train_s, y_train)
-            fit_time = time.perf_counter() - start
-            start = time.perf_counter()
-            y_pred = np.asarray(model.predict(X_test_s), dtype=int)
-            predict_time = time.perf_counter() - start
-            row.update(classification_metrics(y_test, y_pred))
-            row["fit_time_seconds"] = float(fit_time)
-            row["predict_time_seconds"] = float(predict_time)
-            predictions_by_model[name] = y_pred
-            if hasattr(model, "predict_proba"):
-                proba = np.asarray(model.predict_proba(X_test_s), dtype=float)
-                proba_by_model[name] = proba
-                row["roc_auc_holdout"] = roc_auc_score(y_test, proba)
-        except Exception as exc:  # Keep comparing other models, but report failures honestly.
-            row["status"] = "error"
-            row["error"] = f"{type(exc).__name__}: {exc}"
-        try:
-            cv_scores = cross_validate(
-                model,
-                X_train,
-                y_train,
-                cv=cv_folds,
-                task="classification",
-                preprocess_factory=StandardScaler,
-                random_state=random_state,
-            )
-            row["cv_accuracy_mean"] = float(np.mean(cv_scores["accuracy"]))
-            row["cv_accuracy_std"] = float(np.std(cv_scores["accuracy"]))
-            row["cv_f1_macro_mean"] = float(np.mean(cv_scores["f1_macro"]))
-            row["cv_f1_macro_std"] = float(np.std(cv_scores["f1_macro"]))
-        except Exception as exc:
-            row["cv_error"] = f"{type(exc).__name__}: {exc}"
-        results.append(row)
+        for row in evaluation["rows"]
+    ]
 
-    results_df = pd.DataFrame(results)
     reports_dir.mkdir(parents=True, exist_ok=True)
     figures_dir = reports_dir / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
-
     results_csv = reports_dir / "classification_results.csv"
     results_json = reports_dir / "classification_results.json"
-    results_df.to_csv(results_csv, index=False)
+    pd.DataFrame(results).to_csv(results_csv, index=False)
 
     ok_results = [
         row for row in results if row["status"] == "ok" and np.isfinite(float(row["f1_macro"]))
@@ -198,7 +147,7 @@ def run_classification_experiment(
 
     best = max(ok_results, key=selection_score)
     best_name = str(best["model"])
-    best_pred = predictions_by_model[best_name]
+    best_pred = evaluation["predictions"][best_name]
     labels = list(range(n_classes))
     cm = confusion_matrix(y_test, best_pred, labels=labels)
     cm_path = reports_dir / "classification_confusion_matrix.csv"
@@ -212,19 +161,50 @@ def run_classification_experiment(
         classification_report(y_test, best_pred, target_names=target_names),
     )
 
+    model_path = None
+    models_by_name = dict(models)
+    if save_best_model and best_name in models_by_name:
+        final_pipeline = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                ("model", copy.deepcopy(models_by_name[best_name])),
+            ]
+        )
+        final_pipeline.fit(X, y)
+        model_path = save_model(
+            reports_dir / "models" / "classification_best.joblib",
+            final_pipeline,
+            {
+                "task": "classification",
+                "dataset": dataset.name,
+                "model_name": best_name,
+                "feature_names": dataset.feature_names,
+                "target_names": target_names,
+                "metrics": {
+                    key: best.get(key)
+                    for key in (
+                        "accuracy",
+                        "f1_macro",
+                        "cv_f1_macro_mean",
+                        "cv_f1_macro_ci",
+                    )
+                },
+            },
+        )
+
     figure_paths = {
+        "cv_f1_macro": plot_metric_comparison(
+            results,
+            "cv_f1_macro_mean",
+            figures_dir / "classification_cv_f1_macro.png",
+            title=f"Classification: repeated {cv_folds}-fold CV F1 macro",
+            higher_is_better=True,
+        ),
         "f1_macro": plot_metric_comparison(
             results,
             "f1_macro",
             figures_dir / "classification_f1_macro.png",
             title="Classification: holdout F1 macro",
-            higher_is_better=True,
-        ),
-        "cv_f1_macro": plot_metric_comparison(
-            results,
-            "cv_f1_macro_mean",
-            figures_dir / "classification_cv_f1_macro.png",
-            title=f"Classification: {cv_folds}-fold CV F1 macro",
             higher_is_better=True,
         ),
         "accuracy": plot_metric_comparison(
@@ -241,10 +221,10 @@ def run_classification_experiment(
             title=f"Confusion matrix: {best_name}",
         ),
     }
-    if best_name in proba_by_model:
+    if best_name in evaluation["probabilities"]:
         figure_paths["roc_curves"] = plot_roc_curves(
             y_test,
-            proba_by_model[best_name],
+            evaluation["probabilities"][best_name],
             target_names,
             figures_dir / "classification_roc_curves.png",
             title=f"ROC curves: {best_name}",
@@ -259,14 +239,19 @@ def run_classification_experiment(
         "target_names": target_names,
         "test_size": 0.25,
         "cv_folds": cv_folds,
+        "n_repeats": n_repeats,
+        "confidence": confidence,
         "random_state": random_state,
         "results": results,
         "best_model": best,
         "best_model_name": best_name,
-        "selection_metric": f"{cv_folds}-fold CV F1 macro (fallback: holdout F1 macro)",
+        "selection_metric": (
+            f"mean F1 macro over {cv_folds}x{n_repeats} CV folds (fallback: holdout F1 macro)"
+        ),
         "figures": {key: str(path) for key, path in figure_paths.items()},
         "results_csv": str(results_csv),
         "confusion_matrix_csv": str(cm_path),
+        "model_path": str(model_path) if model_path is not None else None,
     }
     write_json(results_json, summary)
     return summary

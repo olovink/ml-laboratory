@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import time
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,10 @@ from ..clustering import KMeansScratch
 from ..datasets import load_iris, make_clustering_dataset
 from ..jsonutil import write_json
 from ..metrics import clustering_metrics
+from ..pipeline import Pipeline
 from ..plotting import plot_clustering, plot_k_sweep, plot_metric_comparison
 from ..preprocessing import StandardScaler
+from ..tracking import save_model
 
 MAX_K = 9
 
@@ -22,6 +25,7 @@ def run_clustering_experiment(
     dataset_name: str = "synthetic",
     reports_dir: Path = Path("reports"),
     random_state: int = 42,
+    save_best_model: bool = True,
 ) -> dict[str, Any]:
     normalized = dataset_name.strip().lower().replace("-", "_")
     if normalized == "iris":
@@ -170,6 +174,31 @@ def run_clustering_experiment(
     }
     write_json(reports_dir / "clustering_best_model.json", best)
 
+    model_path = None
+    models_by_name = dict(models)
+    if save_best_model and best_name in models_by_name:
+        final_pipeline = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                ("model", copy.deepcopy(models_by_name[best_name])),
+            ]
+        )
+        final_pipeline.fit(X)
+        model_path = save_model(
+            reports_dir / "models" / "clustering_best.joblib",
+            final_pipeline,
+            {
+                "task": "clustering",
+                "dataset": dataset.name,
+                "model_name": best_name,
+                "feature_names": [f"feature_{i}" for i in range(X.shape[1])],
+                "target_names": None,
+                "metrics": {
+                    key: best.get(key) for key in ("silhouette", "inertia", "adjusted_rand")
+                },
+            },
+        )
+
     summary = {
         "dataset": dataset.name,
         "n_samples": len(X),
@@ -184,6 +213,7 @@ def run_clustering_experiment(
         "figures": {key: str(path) for key, path in figure_paths.items()},
         "results_csv": str(results_csv),
         "k_sweep_csv": str(sweep_csv),
+        "model_path": str(model_path) if model_path is not None else None,
     }
     write_json(reports_dir / "clustering_results.json", summary)
     return summary

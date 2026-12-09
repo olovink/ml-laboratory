@@ -13,12 +13,8 @@ dist/
 .venv/
 
 # Generated artifacts can be regenerated with `ml-lab all`.
-reports/figures/*.png
-reports/*.csv
-reports/*.json
-reports/report.md
-reports/benchmark.md
-reports/eda_*.md
+reports/*
+!reports/.gitkeep
 
 # Local data
 data/*.csv

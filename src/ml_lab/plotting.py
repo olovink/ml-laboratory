@@ -191,6 +191,47 @@ def plot_clustering(
     return output_path
 
 
+def plot_significance_heatmap(
+    models: list[str],
+    p_matrix: np.ndarray,
+    output_path: Path,
+    alpha: float = 0.05,
+    title: str = "Pairwise Wilcoxon (Holm-adjusted p)",
+) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    matrix = np.asarray(p_matrix, dtype=float)
+    n_models = len(models)
+    values = -np.log10(np.clip(matrix, 1e-12, 1.0))
+    np.fill_diagonal(values, 0.0)
+    fig, ax = plt.subplots(figsize=(max(6, 0.55 * n_models + 3), max(5, 0.55 * n_models + 2)))
+    image = ax.imshow(values, cmap="magma", vmin=0.0)
+    ax.set_xticks(range(n_models), labels=models, rotation=45, ha="right", fontsize=8)
+    ax.set_yticks(range(n_models), labels=models, fontsize=8)
+    ax.set_title(title)
+    fig.colorbar(image, ax=ax, shrink=0.8, label="-log10(adjusted p)")
+    threshold = float(np.nanmax(values)) / 2.0
+    for i in range(n_models):
+        for j in range(n_models):
+            if i == j or not np.isfinite(matrix[i, j]):
+                continue
+            p_value = float(matrix[i, j])
+            text = "<.001" if p_value < 0.001 else f"{p_value:.3f}"
+            marker = "*" if p_value < alpha else ""
+            ax.text(
+                j,
+                i,
+                text + marker,
+                ha="center",
+                va="center",
+                fontsize=6,
+                color="white" if values[i, j] > threshold else "black",
+            )
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=140, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
 def plot_roc_curves(
     y_true: np.ndarray,
     y_scores: np.ndarray,

@@ -89,7 +89,7 @@ class KMeansScratch:
         inertia = float(np.sum(np.min(distances_sq, axis=1)))
         return centers, labels, inertia, n_iter
 
-    def fit(self, X: np.ndarray | list[list[float]]) -> KMeansScratch:
+    def fit(self, X: np.ndarray | list[list[float]], y: object = None) -> KMeansScratch:
         X_arr = check_X(X)
         if self.n_clusters > len(X_arr):
             raise ValueError("n_clusters must not exceed n_samples")
@@ -125,5 +125,5 @@ class KMeansScratch:
         X_arr = check_X(X)
         return np.sqrt(_squared_distances(X_arr, self.cluster_centers_))
 
-    def fit_predict(self, X: np.ndarray | list[list[float]]) -> np.ndarray:
+    def fit_predict(self, X: np.ndarray | list[list[float]], y: object = None) -> np.ndarray:
         return self.fit(X).predict(X)

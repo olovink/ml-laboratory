@@ -1,0 +1,20 @@
+[data]
+classification_dataset = "iris"
+regression_dataset = "diabetes"
+clustering_dataset = "synthetic"
+
+[evaluation]
+cv_folds = 3
+n_repeats = 1
+test_size = 0.25
+confidence = 0.95
+
+[benchmark]
+datasets = ["iris"]
+n_repeats = 1
+
+[run]
+reports_dir = "reports"
+random_seed = 42
+track_runs = true
+save_models = true

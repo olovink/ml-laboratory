@@ -41,9 +41,16 @@ def test_clustering_experiment_end_to_end(tmp_path: Path) -> None:
 
 def test_benchmark_experiment_end_to_end(tmp_path: Path) -> None:
     summary = run_benchmark_experiment(
-        datasets=("iris",), reports_dir=tmp_path, random_state=42, cv_folds=3
+        datasets=("iris", "wine"),
+        reports_dir=tmp_path,
+        random_state=42,
+        cv_folds=3,
+        n_repeats=1,
     )
     assert summary["top_model"]
+    assert summary["ranking"]
+    assert all("model" in row and "mean_rank" in row for row in summary["ranking"])
+    assert summary["significance"] is not None
     assert (tmp_path / "benchmark_results.csv").exists()
     assert (tmp_path / "benchmark_ranking.csv").exists()
     assert (tmp_path / "benchmark.md").exists()

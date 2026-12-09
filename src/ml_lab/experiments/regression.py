@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import time
+import copy
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import LinearRegression, Ridge
-from sklearn.model_selection import train_test_split
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.svm import SVR
 from sklearn.tree import DecisionTreeRegressor
@@ -21,17 +20,19 @@ from ..linear_model import (
     LinearRegressionScratch,
     RidgeRegressionScratch,
 )
-from ..metrics import regression_metrics
-from ..model_selection import cross_validate
+from ..pipeline import Pipeline
 from ..plotting import (
     plot_metric_comparison,
     plot_regression_predictions,
     plot_residuals,
 )
 from ..preprocessing import StandardScaler
+from ..tracking import save_model
 from ..tree import DecisionTreeRegressorScratch
+from .core import evaluate_models
 
 CV_FOLDS = 5
+N_REPEATS = 3
 
 
 def build_regression_models(random_state: int = 42) -> list[tuple[str, Any]]:
@@ -67,24 +68,14 @@ def build_regression_models(random_state: int = 42) -> list[tuple[str, Any]]:
     ]
 
 
-def _nan_metrics() -> dict[str, float]:
-    return {
-        "mae": float("nan"),
-        "mse": float("nan"),
-        "rmse": float("nan"),
-        "r2": float("nan"),
-        "cv_rmse_mean": float("nan"),
-        "cv_rmse_std": float("nan"),
-        "cv_r2_mean": float("nan"),
-        "cv_r2_std": float("nan"),
-    }
-
-
 def run_regression_experiment(
     dataset_name: str = "diabetes",
     reports_dir: Path = Path("reports"),
     random_state: int = 42,
     cv_folds: int = CV_FOLDS,
+    n_repeats: int = N_REPEATS,
+    confidence: float = 0.95,
+    save_best_model: bool = True,
 ) -> dict[str, Any]:
     normalized = dataset_name.strip().lower().replace("-", "_")
     if normalized in {"synthetic", "synthetic_regression"}:
@@ -98,69 +89,36 @@ def run_regression_experiment(
 
     X = np.asarray(dataset.X, dtype=float)
     y = np.asarray(dataset.y, dtype=float)
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.25, random_state=random_state
+    models = build_regression_models(random_state)
+    evaluation = evaluate_models(
+        models,
+        X,
+        y,
+        "regression",
+        cv_folds=cv_folds,
+        n_repeats=n_repeats,
+        random_state=random_state,
+        test_size=0.25,
+        preprocess_factory=StandardScaler,
+        confidence=confidence,
     )
-    scaler = StandardScaler()
-    X_train_s = scaler.fit_transform(X_train)
-    X_test_s = scaler.transform(X_test)
-
-    results: list[dict[str, Any]] = []
-    predictions_by_model: dict[str, np.ndarray] = {}
-    for name, model in build_regression_models(random_state):
-        row: dict[str, Any] = {
+    y_test = evaluation["y_test"]
+    results = [
+        {
             "dataset": dataset.name,
-            "model": name,
-            "n_train": len(X_train),
-            "n_test": len(X_test),
-            "n_features": X.shape[1],
-            "status": "ok",
-            "error": "",
-            "cv_error": "",
-            **_nan_metrics(),
-            "fit_time_seconds": float("nan"),
-            "predict_time_seconds": float("nan"),
+            "n_train": len(evaluation["y_train"]),
+            "n_test": len(y_test),
+            "n_features": int(X.shape[1]),
+            **row,
         }
-        try:
-            start = time.perf_counter()
-            model.fit(X_train_s, y_train)
-            fit_time = time.perf_counter() - start
-            start = time.perf_counter()
-            y_pred = np.asarray(model.predict(X_test_s), dtype=float)
-            predict_time = time.perf_counter() - start
-            if not np.all(np.isfinite(y_pred)):
-                raise ValueError("Model returned NaN or infinite predictions")
-            row.update(regression_metrics(y_test, y_pred))
-            row["fit_time_seconds"] = float(fit_time)
-            row["predict_time_seconds"] = float(predict_time)
-            predictions_by_model[name] = y_pred
-        except Exception as exc:  # Keep comparing other models, but report failures honestly.
-            row["status"] = "error"
-            row["error"] = f"{type(exc).__name__}: {exc}"
-        try:
-            cv_scores = cross_validate(
-                model,
-                X_train,
-                y_train,
-                cv=cv_folds,
-                task="regression",
-                preprocess_factory=StandardScaler,
-                random_state=random_state,
-            )
-            row["cv_rmse_mean"] = float(np.mean(cv_scores["rmse"]))
-            row["cv_rmse_std"] = float(np.std(cv_scores["rmse"]))
-            row["cv_r2_mean"] = float(np.mean(cv_scores["r2"]))
-            row["cv_r2_std"] = float(np.std(cv_scores["r2"]))
-        except Exception as exc:
-            row["cv_error"] = f"{type(exc).__name__}: {exc}"
-        results.append(row)
+        for row in evaluation["rows"]
+    ]
 
     reports_dir.mkdir(parents=True, exist_ok=True)
     figures_dir = reports_dir / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
     results_csv = reports_dir / "regression_results.csv"
-    results_df = pd.DataFrame(results)
-    results_df.to_csv(results_csv, index=False)
+    pd.DataFrame(results).to_csv(results_csv, index=False)
 
     ok_results = [
         row for row in results if row["status"] == "ok" and np.isfinite(float(row["rmse"]))
@@ -177,22 +135,48 @@ def run_regression_experiment(
 
     best = min(ok_results, key=selection_score)
     best_name = str(best["model"])
-    best_pred = predictions_by_model[best_name]
+    best_pred = evaluation["predictions"][best_name]
     write_json(reports_dir / "regression_best_model.json", best)
 
+    model_path = None
+    models_by_name = dict(models)
+    if save_best_model and best_name in models_by_name:
+        final_pipeline = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                ("model", copy.deepcopy(models_by_name[best_name])),
+            ]
+        )
+        final_pipeline.fit(X, y)
+        model_path = save_model(
+            reports_dir / "models" / "regression_best.joblib",
+            final_pipeline,
+            {
+                "task": "regression",
+                "dataset": dataset.name,
+                "model_name": best_name,
+                "feature_names": dataset.feature_names,
+                "target_names": None,
+                "metrics": {
+                    key: best.get(key)
+                    for key in ("rmse", "r2", "mae", "cv_rmse_mean", "cv_rmse_ci")
+                },
+            },
+        )
+
     figure_paths = {
+        "cv_rmse": plot_metric_comparison(
+            results,
+            "cv_rmse_mean",
+            figures_dir / "regression_cv_rmse.png",
+            title=f"Regression: repeated {cv_folds}-fold CV RMSE",
+            higher_is_better=False,
+        ),
         "rmse": plot_metric_comparison(
             results,
             "rmse",
             figures_dir / "regression_rmse.png",
             title="Regression: holdout RMSE",
-            higher_is_better=False,
-        ),
-        "cv_rmse": plot_metric_comparison(
-            results,
-            "cv_rmse_mean",
-            figures_dir / "regression_cv_rmse.png",
-            title=f"Regression: {cv_folds}-fold CV RMSE",
             higher_is_better=False,
         ),
         "r2": plot_metric_comparison(
@@ -223,13 +207,18 @@ def run_regression_experiment(
         "n_features": int(X.shape[1]),
         "test_size": 0.25,
         "cv_folds": cv_folds,
+        "n_repeats": n_repeats,
+        "confidence": confidence,
         "random_state": random_state,
         "results": results,
         "best_model": best,
         "best_model_name": best_name,
-        "selection_metric": f"{cv_folds}-fold CV RMSE (fallback: holdout RMSE)",
+        "selection_metric": (
+            f"mean RMSE over {cv_folds}x{n_repeats} CV folds (fallback: holdout RMSE)"
+        ),
         "figures": {key: str(path) for key, path in figure_paths.items()},
         "results_csv": str(results_csv),
+        "model_path": str(model_path) if model_path is not None else None,
     }
     write_json(reports_dir / "regression_results.json", summary)
     return summary

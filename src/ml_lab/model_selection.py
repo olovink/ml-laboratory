@@ -8,7 +8,7 @@ from typing import Any, Literal
 import numpy as np
 
 from .metrics import classification_metrics, regression_metrics
-from .preprocessing import check_X, check_y
+from .preprocessing import check_y
 
 TaskKind = Literal["classification", "regression"]
 PreprocessFactory = Callable[[], Any] | None
@@ -89,9 +89,33 @@ def _splits(
     raise ValueError(f"Unknown task: {task}")
 
 
+def _subset_rows(X: Any, indices: np.ndarray) -> Any:
+    """Index rows of a NumPy array or a pandas DataFrame."""
+    return X.iloc[indices] if hasattr(X, "iloc") else X[indices]
+
+
+def _validate_cv_X(X: Any, allow_non_finite: bool) -> Any:
+    if hasattr(X, "iloc"):  # pandas DataFrame
+        if len(X) == 0:
+            raise ValueError("X must not be empty")
+        if not allow_non_finite:
+            numeric = np.asarray(X, dtype=float)
+            if not np.all(np.isfinite(numeric)):
+                raise ValueError("X contains NaN or infinite values")
+        return X
+    arr = np.asarray(X, dtype=float)
+    if arr.ndim != 2:
+        raise ValueError("X must be a two-dimensional array")
+    if arr.shape[0] == 0:
+        raise ValueError("X must not be empty")
+    if not allow_non_finite and not np.all(np.isfinite(arr)):
+        raise ValueError("X contains NaN or infinite values")
+    return arr
+
+
 def cross_validate(
     estimator: Any,
-    X: np.ndarray | list[list[float]],
+    X: Any,
     y: np.ndarray | list[int] | list[float],
     cv: int = 5,
     task: TaskKind = "classification",
@@ -102,15 +126,18 @@ def cross_validate(
 
     ``preprocess_factory`` is called inside every fold (e.g. ``StandardScaler``)
     so preprocessing is fitted on the fold's training part only, avoiding
-    leakage.
+    leakage. When a preprocessing factory is supplied, X may be a pandas
+    DataFrame (including missing values) that the preprocessor understands;
+    otherwise X must be a finite numeric array.
 
     Returns a dict mapping metric name to per-fold scores.
     """
-    X_arr = check_X(X)
-    y_arr = check_y(y, n_samples=len(X_arr))
+    X_valid = _validate_cv_X(X, allow_non_finite=preprocess_factory is not None)
+    y_arr = check_y(y, n_samples=len(X_valid))
     scores: dict[str, list[float]] = {}
     for train_idx, test_idx in _splits(task, cv, y_arr, random_state):
-        X_train, X_test = X_arr[train_idx], X_arr[test_idx]
+        X_train = _subset_rows(X_valid, train_idx)
+        X_test = _subset_rows(X_valid, test_idx)
         y_train, y_test = y_arr[train_idx], y_arr[test_idx]
         if preprocess_factory is not None:
             preprocessor = preprocess_factory()
@@ -129,10 +156,45 @@ def cross_validate(
     return {name: np.asarray(values, dtype=float) for name, values in scores.items()}
 
 
+def repeated_cross_validate(
+    estimator: Any,
+    X: Any,
+    y: np.ndarray | list[int] | list[float],
+    cv: int = 5,
+    n_repeats: int = 3,
+    task: TaskKind = "classification",
+    preprocess_factory: PreprocessFactory = None,
+    random_state: int | None = 42,
+) -> dict[str, np.ndarray]:
+    """Run K-fold CV several times with different shuffling seeds.
+
+    Returns a dict mapping metric name to the concatenated per-fold scores
+    (length ``cv * n_repeats``); use :func:`ml_lab.stat_tools.confidence_interval`
+    for confidence intervals.
+    """
+    if n_repeats < 1:
+        raise ValueError("n_repeats must be >= 1")
+    collected: dict[str, list[float]] = {}
+    for repeat in range(n_repeats):
+        seed = None if random_state is None else int(random_state) + repeat
+        scores = cross_validate(
+            estimator,
+            X,
+            y,
+            cv=cv,
+            task=task,
+            preprocess_factory=preprocess_factory,
+            random_state=seed,
+        )
+        for name, values in scores.items():
+            collected.setdefault(name, []).extend(float(v) for v in values)
+    return {name: np.asarray(values, dtype=float) for name, values in collected.items()}
+
+
 def grid_search(
     estimator: Any,
     param_grid: dict[str, Sequence[Any]],
-    X: np.ndarray | list[list[float]],
+    X: Any,
     y: np.ndarray | list[int] | list[float],
     cv: int = 5,
     task: TaskKind = "classification",
