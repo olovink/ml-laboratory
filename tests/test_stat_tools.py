@@ -8,7 +8,9 @@ from ml_lab.stat_tools import (
     confidence_interval,
     friedman_test,
     holm_bonferroni,
+    nemenyi_critical_difference,
     pairwise_wilcoxon,
+    rank_groups,
 )
 
 
@@ -81,3 +83,15 @@ def test_pairwise_wilcoxon_is_symmetric_and_corrected() -> None:
 def test_friedman_rejects_bad_shape() -> None:
     with pytest.raises(ValueError):
         friedman_test(np.array([1.0, 2.0, 3.0]))
+
+
+def test_nemenyi_critical_difference_formula() -> None:
+    result = nemenyi_critical_difference([1.0, 2.0, 3.0], n_datasets=10)
+    assert result["q_alpha"] == pytest.approx(2.343, abs=0.01)
+    expected = result["q_alpha"] * np.sqrt(3 * 4 / (6 * 10))
+    assert result["critical_difference"] == pytest.approx(expected)
+
+
+def test_rank_groups_connect_close_models() -> None:
+    groups = rank_groups([1.0, 1.5, 3.0], critical_difference=1.0)
+    assert groups == [[0, 1]]

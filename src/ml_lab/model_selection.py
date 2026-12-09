@@ -241,3 +241,68 @@ def grid_search(
         "scoring": metric,
         "results": results,
     }
+
+
+def nested_cross_validate(
+    estimator: Any,
+    param_grid: dict[str, Sequence[Any]],
+    X: Any,
+    y: np.ndarray | list[int] | list[float],
+    outer_cv: int = 5,
+    inner_cv: int = 3,
+    task: TaskKind = "classification",
+    scoring: str | None = None,
+    preprocess_factory: PreprocessFactory = None,
+    random_state: int | None = 42,
+) -> dict[str, Any]:
+    """Unbiased estimate: hyperparameter search inside every outer fold.
+
+    For each outer fold, :func:`grid_search` selects parameters with inner CV on
+    the outer training part; the selected model is then evaluated once on the
+    untouched outer test part. This separates model selection from performance
+    estimation.
+    """
+    X_valid = _validate_cv_X(X, allow_non_finite=preprocess_factory is not None)
+    y_arr = check_y(y, n_samples=len(X_valid))
+    metric = scoring or ("f1_macro" if task == "classification" else "rmse")
+    fold_scores: dict[str, list[float]] = {}
+    selected_params: list[dict[str, Any]] = []
+    for train_idx, test_idx in _splits(task, outer_cv, y_arr, random_state):
+        X_train = _subset_rows(X_valid, train_idx)
+        X_test = _subset_rows(X_valid, test_idx)
+        y_train, y_test = y_arr[train_idx], y_arr[test_idx]
+        search = grid_search(
+            estimator,
+            param_grid,
+            X_train,
+            y_train,
+            cv=inner_cv,
+            task=task,
+            scoring=metric,
+            preprocess_factory=preprocess_factory,
+            random_state=random_state,
+        )
+        best_params = search["best_params"] or {}
+        selected_params.append(dict(best_params))
+        model = copy.deepcopy(estimator)
+        for name, value in best_params.items():
+            setattr(model, name, value)
+        preprocessor = preprocess_factory() if preprocess_factory is not None else None
+        X_train_t = preprocessor.fit_transform(X_train) if preprocessor is not None else X_train
+        X_test_t = preprocessor.transform(X_test) if preprocessor is not None else X_test
+        model.fit(X_train_t, y_train)
+        predictions = np.asarray(model.predict(X_test_t))
+        fold_metrics = (
+            classification_metrics(y_test, predictions)
+            if task == "classification"
+            else regression_metrics(y_test, predictions)
+        )
+        for name, value in fold_metrics.items():
+            fold_scores.setdefault(name, []).append(float(value))
+    return {
+        "scores": {name: np.asarray(values, dtype=float) for name, values in fold_scores.items()},
+        "selected_params": selected_params,
+        "scoring": metric,
+        "outer_cv": outer_cv,
+        "inner_cv": inner_cv,
+    }

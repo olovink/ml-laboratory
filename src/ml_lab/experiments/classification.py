@@ -23,6 +23,7 @@ from ..naive_bayes import GaussianNBScratch
 from ..neural_network import MLPClassifierScratch
 from ..pipeline import Pipeline
 from ..plotting import (
+    plot_calibration_curves,
     plot_confusion_matrix,
     plot_metric_comparison,
     plot_roc_curves,
@@ -51,13 +52,7 @@ def build_classification_models(random_state: int = 42) -> list[tuple[str, Any]]
         ),
         (
             "MLP scratch 16 hidden",
-            MLPClassifierScratch(
-                hidden_layer_size=16,
-                learning_rate=0.2,
-                n_epochs=400,
-                regularization=1e-4,
-                random_state=random_state,
-            ),
+            MLPClassifierScratch(hidden_layer_size=16, random_state=random_state),
         ),
         ("sklearn KNN k=3", KNeighborsClassifier(n_neighbors=3)),
         (
@@ -228,6 +223,13 @@ def run_classification_experiment(
             target_names,
             figures_dir / "classification_roc_curves.png",
             title=f"ROC curves: {best_name}",
+        )
+        figure_paths["calibration"] = plot_calibration_curves(
+            y_test,
+            evaluation["probabilities"][best_name],
+            target_names,
+            figures_dir / "classification_calibration.png",
+            title=f"Calibration: {best_name}",
         )
 
     summary = {

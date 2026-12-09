@@ -384,6 +384,114 @@ def roc_curve(
     )
 
 
+def _proba_matrix(
+    y_true: Sequence[int] | np.ndarray, y_proba: Sequence[float] | np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    y = np.asarray(y_true)
+    proba = np.asarray(y_proba, dtype=float)
+    if y.ndim != 1:
+        raise ValueError("y_true must be one-dimensional")
+    classes = np.unique(y)
+    if proba.ndim == 1:
+        if len(classes) != 2:
+            raise ValueError("one-dimensional y_proba is only valid for two classes")
+        if len(proba) != len(y):
+            raise ValueError("y_true and y_proba have different lengths")
+        proba = np.column_stack([1.0 - proba, proba])
+    if proba.ndim != 2 or proba.shape != (len(y), len(classes)):
+        raise ValueError("y_proba must have shape (n_samples, n_classes) matching y_true")
+    return y, proba, classes
+
+
+def brier_score_loss(
+    y_true: Sequence[int] | np.ndarray,
+    y_proba: Sequence[float] | np.ndarray,
+    pos_label: int | None = None,
+) -> float:
+    """Brier score for binary probabilities (lower is better)."""
+    y, proba, classes = _proba_matrix(y_true, y_proba)
+    if len(classes) != 2:
+        raise ValueError("brier_score_loss is binary; use probability_scores for multiclass")
+    if pos_label is None:
+        pos_label = int(classes[-1])
+    column = int(np.flatnonzero(classes == pos_label)[0])
+    y_binary = (y == pos_label).astype(float)
+    return float(np.mean((y_binary - proba[:, column]) ** 2))
+
+
+def calibration_curve(
+    y_true: Sequence[int] | np.ndarray,
+    y_proba: Sequence[float] | np.ndarray,
+    n_bins: int = 10,
+    strategy: str = "uniform",
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Reliability curve: fraction of positives vs mean predicted probability.
+
+    ``y_true`` must be binary (0/1 or boolean) and ``y_proba`` one-dimensional.
+    Returns ``(prob_true, prob_pred, counts)`` with empty bins removed.
+    """
+    if n_bins < 1:
+        raise ValueError("n_bins must be >= 1")
+    y = np.asarray(y_true)
+    proba = np.asarray(y_proba, dtype=float)
+    if y.ndim != 1 or proba.ndim != 1 or len(y) != len(proba):
+        raise ValueError("y_true and y_proba must be one-dimensional and of equal length")
+    y_binary = y.astype(float)
+    if strategy == "uniform":
+        bins = np.linspace(0.0, 1.0, n_bins + 1)
+    elif strategy == "quantile":
+        bins = np.quantile(proba, np.linspace(0.0, 1.0, n_bins + 1))
+    else:
+        raise ValueError(f"Unknown strategy: {strategy}")
+    bin_ids = np.searchsorted(bins[1:-1], proba)
+    bin_sums = np.bincount(bin_ids, weights=proba, minlength=n_bins)
+    bin_true = np.bincount(bin_ids, weights=y_binary, minlength=n_bins)
+    bin_total = np.bincount(bin_ids, minlength=n_bins).astype(float)
+    nonzero = bin_total != 0
+    prob_true = bin_true[nonzero] / bin_total[nonzero]
+    prob_pred = bin_sums[nonzero] / bin_total[nonzero]
+    return prob_true, prob_pred, bin_total[nonzero]
+
+
+def expected_calibration_error(
+    y_true: Sequence[int] | np.ndarray,
+    y_proba: Sequence[float] | np.ndarray,
+    n_bins: int = 10,
+    strategy: str = "uniform",
+) -> float:
+    """Weighted gap between confidence and accuracy (ECE)."""
+    prob_true, prob_pred, counts = calibration_curve(
+        y_true, y_proba, n_bins=n_bins, strategy=strategy
+    )
+    total = counts.sum()
+    if total == 0:
+        return float("nan")
+    return float(np.sum(counts / total * np.abs(prob_true - prob_pred)))
+
+
+def probability_scores(
+    y_true: Sequence[int] | np.ndarray,
+    y_proba: Sequence[float] | np.ndarray,
+    n_bins: int = 10,
+) -> dict[str, float]:
+    """Macro one-vs-rest Brier score and expected calibration error."""
+    y, proba, classes = _proba_matrix(y_true, y_proba)
+    brier_scores: list[float] = []
+    calibration_errors: list[float] = []
+    for column, class_value in enumerate(classes):
+        y_binary = (y == class_value).astype(float)
+        brier_scores.append(float(np.mean((y_binary - proba[:, column]) ** 2)))
+        prob_true, prob_pred, counts = calibration_curve(y_binary, proba[:, column], n_bins=n_bins)
+        total = counts.sum()
+        calibration_errors.append(
+            float(np.sum(counts / total * np.abs(prob_true - prob_pred))) if total else 0.0
+        )
+    return {
+        "brier": float(np.mean(brier_scores)),
+        "ece": float(np.mean(calibration_errors)),
+    }
+
+
 def clustering_metrics(
     X: np.ndarray, labels: np.ndarray, true_labels: np.ndarray | None = None
 ) -> dict[str, float]:

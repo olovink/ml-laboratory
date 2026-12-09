@@ -8,7 +8,12 @@ from typing import Any
 import numpy as np
 from sklearn.model_selection import train_test_split
 
-from ..metrics import classification_metrics, regression_metrics, roc_auc_score
+from ..metrics import (
+    classification_metrics,
+    probability_scores,
+    regression_metrics,
+    roc_auc_score,
+)
 from ..model_selection import repeated_cross_validate
 from ..stat_tools import confidence_interval
 
@@ -24,6 +29,8 @@ def metric_template(task: str) -> dict[str, float]:
             "recall_macro": nan,
             "f1_macro": nan,
             "roc_auc_holdout": nan,
+            "brier_score": nan,
+            "ece": nan,
             "cv_accuracy_mean": nan,
             "cv_accuracy_std": nan,
             "cv_accuracy_ci": nan,
@@ -120,6 +127,9 @@ def evaluate_models(
                     proba = np.asarray(holdout_model.predict_proba(X_test_h), dtype=float)
                     probabilities[name] = proba
                     row["roc_auc_holdout"] = roc_auc_score(y_test, proba)
+                    calibration = probability_scores(y_test, proba)
+                    row["brier_score"] = calibration["brier"]
+                    row["ece"] = calibration["ece"]
                 except Exception:
                     pass
         except Exception as exc:  # Keep comparing other models, but report failures honestly.

@@ -75,6 +75,7 @@ def render_classification_section(summary: dict[str, Any], reports_dir: Path) ->
             _fmt(r.get("accuracy")),
             _fmt(r.get("f1_macro")),
             _fmt(r.get("roc_auc_holdout")),
+            _fmt(r.get("brier_score")),
             _cv_cell(r, "cv_f1_macro_mean", "cv_f1_macro_ci"),
             _fmt(r.get("fit_time_seconds"), 3),
             _fmt(r.get("predict_time_seconds"), 3),
@@ -112,6 +113,7 @@ def render_classification_section(summary: dict[str, Any], reports_dir: Path) ->
                 "Accuracy",
                 "F1 macro",
                 "ROC AUC",
+                "Brier",
                 "CV F1 macro",
                 "Fit, s",
                 "Predict, s",
@@ -145,6 +147,7 @@ def render_classification_section(summary: dict[str, Any], reports_dir: Path) ->
         ("accuracy", "Holdout accuracy"),
         ("confusion_matrix", "Confusion matrix"),
         ("roc_curves", "ROC curves"),
+        ("calibration", "Calibration"),
     ]:
         if key in figures:
             lines.extend([f"![{title}]({_rel(figures[key], reports_dir)})", ""])
@@ -307,6 +310,7 @@ def render_benchmark_section(summary: dict[str, Any], reports_dir: Path) -> str:
         "",
     ]
     if friedman:
+        nemenyi = significance.get("nemenyi") or {}
         lines.extend(
             [
                 f"Friedman test: chi-square={_fmt(friedman.get('statistic'))}, "
@@ -315,7 +319,12 @@ def render_benchmark_section(summary: dict[str, Any], reports_dir: Path) -> str:
                 f"{friedman.get('n_models', '-')} models).",
                 "",
                 "Pairwise two-sided Wilcoxon with Holm correction: `*` in the "
-                "significance heatmap marks adjusted p < 0.05.",
+                "significance heatmap marks adjusted p < 0.05. "
+                + (
+                    f"Nemenyi critical difference = {_fmt(nemenyi.get('critical_difference'))}."
+                    if nemenyi
+                    else ""
+                ),
                 "",
             ]
         )
@@ -332,6 +341,13 @@ def render_benchmark_section(summary: dict[str, Any], reports_dir: Path) -> str:
         lines.extend(
             [
                 f"![Significance heatmap]({_rel(figures['significance'], reports_dir)})",
+                "",
+            ]
+        )
+    if "critical_difference" in figures:
+        lines.extend(
+            [
+                f"![Critical difference]({_rel(figures['critical_difference'], reports_dir)})",
                 "",
             ]
         )

@@ -191,6 +191,112 @@ def plot_clustering(
     return output_path
 
 
+def plot_calibration_curves(
+    y_true: np.ndarray,
+    y_scores: np.ndarray,
+    classes: list[str],
+    output_path: Path,
+    title: str = "Calibration (reliability) curves",
+    n_bins: int = 10,
+) -> Path:
+    from .metrics import calibration_curve, probability_scores
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    y = np.asarray(y_true)
+    scores = np.asarray(y_scores, dtype=float)
+    fig, ax = plt.subplots(figsize=(6.5, 6))
+    ax.plot([0, 1], [0, 1], color="#9E9E9E", linestyle="--", label="perfectly calibrated")
+    for column, class_value in enumerate(np.unique(y)):
+        y_binary = (y == class_value).astype(float)
+        prob_true, prob_pred, _ = calibration_curve(y_binary, scores[:, column], n_bins=n_bins)
+        name = classes[column] if column < len(classes) else str(class_value)
+        ax.plot(prob_pred, prob_true, marker="o", label=str(name))
+    scores_summary = probability_scores(y, scores, n_bins=n_bins)
+    ax.set_title(
+        f"{title}\nmacro Brier={scores_summary['brier']:.3f}, macro ECE={scores_summary['ece']:.3f}"
+    )
+    ax.set_xlabel("Mean predicted probability")
+    ax.set_ylabel("Fraction of positives")
+    ax.set_xlim(-0.01, 1.01)
+    ax.set_ylim(-0.01, 1.01)
+    ax.legend(fontsize=8, loc="lower right")
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=140, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def plot_critical_difference(
+    models: list[str],
+    mean_ranks: np.ndarray,
+    critical_difference: float,
+    output_path: Path,
+    title: str = "Critical difference (Nemenyi post-hoc after Friedman)",
+) -> Path:
+    from .stat_tools import rank_groups
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ranks = np.asarray(mean_ranks, dtype=float)
+    order = np.argsort(ranks, kind="stable")
+    n_models = len(order)
+    groups = rank_groups(ranks, critical_difference)
+    fig, ax = plt.subplots(figsize=(12, max(4.5, 0.38 * n_models + 2.2)))
+    ax.set_xlim(0.5, n_models + 0.5)
+    ax.set_ylim(-len(groups) - 1.5, n_models + 1.0)
+    ax.invert_yaxis()
+    ax.hlines(0, 1, n_models, color="black")
+    for tick in range(1, n_models + 1):
+        ax.vlines(tick, -0.12, 0.12, color="black")
+        ax.text(tick, -0.4, str(tick), ha="center", va="center", fontsize=8)
+    for position, model_index in enumerate(order):
+        row = position + 1
+        ax.text(
+            0.45,
+            row,
+            models[model_index],
+            ha="right",
+            va="center",
+            fontsize=8,
+            clip_on=False,
+        )
+        ax.plot(ranks[model_index], row, marker="o", color="#4C78A8")
+        ax.hlines(
+            row,
+            ranks[model_index],
+            0.5,
+            color="#DDDDDD",
+            linewidth=0.7,
+            zorder=0,
+        )
+    for level, group in enumerate(groups):
+        y = n_models + 1.0 + level
+        low = float(min(ranks[index] for index in group))
+        high = float(max(ranks[index] for index in group))
+        ax.hlines(y, low, high, linewidth=4, color="#E15759")
+    if critical_difference < n_models:
+        ax.hlines(
+            n_models + 0.5,
+            n_models - critical_difference,
+            n_models,
+            color="black",
+            linewidth=1.5,
+        )
+        ax.text(
+            n_models - critical_difference / 2.0,
+            n_models + 0.25,
+            f"CD={critical_difference:.2f}",
+            ha="center",
+            va="bottom",
+            fontsize=8,
+        )
+    ax.set_title(title)
+    ax.axis("off")
+    fig.subplots_adjust(left=0.28, top=0.92, bottom=0.05)
+    fig.savefig(output_path, dpi=140, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
 def plot_significance_heatmap(
     models: list[str],
     p_matrix: np.ndarray,

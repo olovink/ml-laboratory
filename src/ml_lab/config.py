@@ -23,7 +23,16 @@ class EvaluationConfig:
 
 @dataclass(slots=True)
 class BenchmarkConfig:
-    datasets: list[str] = field(default_factory=lambda: ["iris", "wine", "breast_cancer"])
+    datasets: list[str] = field(
+        default_factory=lambda: [
+            "iris",
+            "wine",
+            "breast_cancer",
+            "moons",
+            "circles",
+            "synthetic",
+        ]
+    )
     n_repeats: int = 3
 
 

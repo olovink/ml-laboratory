@@ -9,12 +9,29 @@ import pandas as pd
 from ..datasets import load_classification_dataset
 from ..jsonutil import write_json
 from ..model_selection import repeated_cross_validate
-from ..plotting import plot_benchmark_heatmap, plot_significance_heatmap
+from ..plotting import (
+    plot_benchmark_heatmap,
+    plot_critical_difference,
+    plot_significance_heatmap,
+)
 from ..preprocessing import StandardScaler
-from ..stat_tools import confidence_interval, friedman_test, pairwise_wilcoxon
+from ..stat_tools import (
+    confidence_interval,
+    friedman_test,
+    nemenyi_critical_difference,
+    pairwise_wilcoxon,
+    rank_groups,
+)
 from .classification import build_classification_models
 
-DEFAULT_DATASETS = ("iris", "wine", "breast_cancer")
+DEFAULT_DATASETS = (
+    "iris",
+    "wine",
+    "breast_cancer",
+    "moons",
+    "circles",
+    "synthetic",
+)
 CV_FOLDS = 5
 N_REPEATS = 3
 
@@ -88,9 +105,10 @@ def run_benchmark_experiment(
     results_df.to_csv(results_csv, index=False)
 
     pivot = results_df.pivot(index="model", columns="dataset", values="f1_macro_mean")
-    pivot = pivot.reindex(columns=[name for name in dataset_names if name in pivot.columns])
+    dataset_order = list(dict.fromkeys(results_df["dataset"].astype(str)))
+    pivot = pivot.reindex(columns=dataset_order)
     pivot_ci = results_df.pivot(index="model", columns="dataset", values="f1_macro_ci")
-    pivot_ci = pivot_ci.reindex(columns=list(pivot.columns))
+    pivot_ci = pivot_ci.reindex(columns=dataset_order)
     complete = pivot.dropna(axis=0, how="any").dropna(axis=1, how="any")
 
     significance: dict[str, Any] | None = None
@@ -123,6 +141,8 @@ def run_benchmark_experiment(
         pd.DataFrame(p_matrix, index=model_order, columns=model_order).to_csv(
             reports_dir / "benchmark_significance.csv"
         )
+        nemenyi = nemenyi_critical_difference(mean_ranks, int(friedman["n_datasets"]))
+        groups = rank_groups(mean_ranks, nemenyi["critical_difference"])
         significance = {
             "friedman": {
                 "statistic": float(friedman["statistic"]),
@@ -131,6 +151,10 @@ def run_benchmark_experiment(
                 "n_models": int(friedman["n_models"]),
             },
             "pairwise_wilcoxon_holm": pair_rows,
+            "nemenyi": {
+                **nemenyi,
+                "groups": [[model_order[index] for index in group] for group in groups],
+            },
             "correction": "holm",
             "confidence": confidence,
         }
@@ -158,6 +182,17 @@ def run_benchmark_experiment(
         title=f"Repeated {cv_folds}x{n_repeats} CV F1 macro",
     )
     figure_paths = {"heatmap": str(heatmap_path)}
+    if significance is not None:
+        ranks_for_plot = np.asarray(
+            [ranking.loc[model, "mean_rank"] for model in model_order], dtype=float
+        )
+        cd_path = plot_critical_difference(
+            model_order,
+            ranks_for_plot,
+            float(significance["nemenyi"]["critical_difference"]),
+            figures_dir / "benchmark_critical_difference.png",
+        )
+        figure_paths["critical_difference"] = str(cd_path)
     if p_matrix is not None and len(model_order) >= 2:
         significance_path = plot_significance_heatmap(
             model_order,
@@ -204,6 +239,10 @@ def run_benchmark_experiment(
                 "Pairwise two-sided Wilcoxon with Holm correction is shown in the "
                 "significance heatmap (`*` marks adjusted p < 0.05).",
                 "",
+                f"Nemenyi critical difference: CD={significance['nemenyi']['critical_difference']:.3f} "
+                f"(alpha={significance['nemenyi']['alpha']}); models within CD are "
+                "connected by bars in the critical-difference diagram.",
+                "",
             ]
         )
     markdown_lines.extend(
@@ -224,6 +263,13 @@ def run_benchmark_experiment(
         markdown_lines.extend(
             [
                 f"![Significance heatmap](figures/{Path(figure_paths['significance']).name})",
+                "",
+            ]
+        )
+    if "critical_difference" in figure_paths:
+        markdown_lines.extend(
+            [
+                f"![Critical difference](figures/{Path(figure_paths['critical_difference']).name})",
                 "",
             ]
         )

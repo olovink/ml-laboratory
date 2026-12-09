@@ -10,7 +10,7 @@ test_size = 0.25
 confidence = 0.95
 
 [benchmark]
-datasets = ["iris", "wine", "breast_cancer"]
+datasets = ["iris", "wine", "breast_cancer", "moons", "circles", "synthetic"]
 n_repeats = 3
 
 [run]

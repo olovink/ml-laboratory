@@ -15,6 +15,7 @@ dist/
 # Generated artifacts can be regenerated with `ml-lab all`.
 reports/*
 !reports/.gitkeep
+site_content/
 
 # Local data
 data/*.csv

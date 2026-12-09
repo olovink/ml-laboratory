@@ -10,10 +10,12 @@ from .experiments.benchmark import run_benchmark_experiment
 from .experiments.classification import run_classification_experiment
 from .experiments.clustering import run_clustering_experiment
 from .experiments.eda_experiment import run_eda, run_eda_csv
+from .experiments.nested import run_nested_experiment
 from .experiments.regression import run_regression_experiment
 from .experiments.tabular import run_tabular_experiment
 from .jsonutil import read_json
 from .reporting import render_full_report
+from .site import build_site
 from .tracking import (
     RunContext,
     create_run_dir,
@@ -29,6 +31,7 @@ TRACKED_COMMANDS = {
     "clustering",
     "benchmark",
     "tabular",
+    "nested",
     "all",
 }
 
@@ -218,6 +221,15 @@ def build_parser() -> argparse.ArgumentParser:
     predict.add_argument("--data", type=Path, required=True, help="CSV with features")
     predict.add_argument("--output", type=Path, default=None, help="Optional predictions CSV")
 
+    nested = subparsers.add_parser("nested", help="Nested cross-validation with inner grid search")
+    nested.add_argument("--dataset", default=None, help="Dataset name")
+    nested.add_argument(
+        "--task", choices=["classification", "regression"], default="classification"
+    )
+    nested.add_argument("--outer-cv", type=int, default=None, help="Outer folds")
+    nested.add_argument("--inner-cv", type=int, default=None, help="Inner folds")
+
+    subparsers.add_parser("site", help="Render Markdown reports to a static HTML site")
     subparsers.add_parser("runs", help="List tracked experiment runs")
     subparsers.add_parser(
         "all",
@@ -265,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
     random_state = args.random_state if args.random_state is not None else config.run.random_seed
     evaluation = config.evaluation
 
-    if args.command in {"test", "runs", "predict"}:
+    if args.command in {"test", "runs", "predict", "site"}:
         reports_dir = (
             Path(args.reports_dir) if args.reports_dir is not None else Path(config.run.reports_dir)
         )
@@ -274,6 +286,9 @@ def main(argv: list[str] | None = None) -> int:
             return int(completed.returncode)
         if args.command == "runs":
             return _handle_runs(reports_dir)
+        if args.command == "site":
+            _print_path("Site", build_site(reports_dir))
+            return 0
         result = predict_with_model(args.model, args.data, args.output)
         print(f"Predictions: {result['n_rows']} rows")
         if result["output_path"]:
@@ -364,6 +379,25 @@ def main(argv: list[str] | None = None) -> int:
         _print_path("Results", Path(summary["results_csv"]))
         _print_path("Markdown", Path(summary["markdown"]))
         print(f"Best model: {summary['best_model_name']}")
+        return 0
+
+    if args.command == "nested":
+        summary = run_nested_experiment(
+            dataset_name=args.dataset
+            or (
+                config.data.classification_dataset
+                if args.task == "classification"
+                else config.data.regression_dataset
+            ),
+            task=args.task,
+            reports_dir=reports_dir,
+            random_state=random_state,
+            outer_cv=args.outer_cv or evaluation.cv_folds,
+            inner_cv=args.inner_cv or max(2, evaluation.cv_folds - 2),
+            confidence=evaluation.confidence,
+        )
+        _print_path("Results", Path(summary["results_csv"]))
+        _print_path("Markdown", Path(summary["markdown"]))
         return 0
 
     if args.command == "all":

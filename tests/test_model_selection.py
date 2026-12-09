@@ -9,6 +9,7 @@ from ml_lab.model_selection import (
     StratifiedKFold,
     cross_validate,
     grid_search,
+    nested_cross_validate,
     repeated_cross_validate,
 )
 from ml_lab.preprocessing import StandardScaler
@@ -87,6 +88,27 @@ def test_cross_validate_regression_returns_fold_metrics() -> None:
     )
     assert set(scores) == {"mae", "mse", "rmse", "r2"}
     assert np.mean(scores["r2"]) > 0.9
+
+
+def test_nested_cross_validate_separates_selection() -> None:
+    from sklearn.datasets import load_iris
+
+    iris = load_iris()
+    result = nested_cross_validate(
+        KNNClassifierScratch(k=3),
+        {"k": [1, 3, 5]},
+        iris.data,
+        iris.target,
+        outer_cv=3,
+        inner_cv=3,
+        task="classification",
+        scoring="f1_macro",
+        preprocess_factory=StandardScaler,
+        random_state=0,
+    )
+    assert result["scores"]["f1_macro"].shape == (3,)
+    assert len(result["selected_params"]) == 3
+    assert all("k" in params for params in result["selected_params"])
 
 
 def test_grid_search_selects_best_parameter() -> None:

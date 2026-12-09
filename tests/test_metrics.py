@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from sklearn.calibration import calibration_curve as sk_calibration
 from sklearn.metrics import accuracy_score as sk_accuracy
+from sklearn.metrics import brier_score_loss as sk_brier
 from sklearn.metrics import confusion_matrix as sk_confusion
 from sklearn.metrics import f1_score as sk_f1
 from sklearn.metrics import mean_absolute_error as sk_mae
@@ -13,11 +15,14 @@ from sklearn.metrics import recall_score as sk_recall
 
 from ml_lab.metrics import (
     accuracy_score,
+    brier_score_loss,
+    calibration_curve,
     confusion_matrix,
     f1_score,
     mean_absolute_error,
     mean_squared_error,
     precision_score,
+    probability_scores,
     r2_score,
     recall_score,
     regression_metrics,
@@ -67,3 +72,39 @@ def test_metrics_reject_bad_shapes() -> None:
         accuracy_score([1, 2], [1])
     with pytest.raises(ValueError):
         mean_squared_error([], [])
+
+
+def test_brier_score_matches_sklearn() -> None:
+    y_true = np.array([0, 0, 1, 1, 0, 1])
+    y_proba = np.array([0.1, 0.4, 0.35, 0.8, 0.2, 0.9])
+    assert brier_score_loss(y_true, y_proba) == pytest.approx(sk_brier(y_true, y_proba))
+
+
+def test_calibration_curve_matches_sklearn() -> None:
+    rng = np.random.default_rng(0)
+    y_true = rng.integers(0, 2, size=200)
+    y_proba = rng.uniform(size=200)
+    prob_true, prob_pred, counts = calibration_curve(y_true, y_proba, n_bins=8)
+    expected_true, expected_pred = sk_calibration(y_true, y_proba, n_bins=8, strategy="uniform")
+    np.testing.assert_allclose(prob_true, expected_true)
+    np.testing.assert_allclose(prob_pred, expected_pred)
+    assert counts.sum() == 200
+
+
+def test_probability_scores_are_zero_for_perfect_calibration() -> None:
+    y_true = np.array([0, 1, 0, 1])
+    y_proba = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
+    scores = probability_scores(y_true, y_proba)
+    assert scores["brier"] == pytest.approx(0.0)
+    assert scores["ece"] == pytest.approx(0.0)
+
+
+def test_probability_scores_multiclass_shape() -> None:
+    from sklearn.datasets import load_iris
+    from sklearn.linear_model import LogisticRegression
+
+    iris = load_iris()
+    proba = LogisticRegression(max_iter=1000).fit(iris.data, iris.target).predict_proba(iris.data)
+    scores = probability_scores(iris.target, proba)
+    assert 0.0 <= scores["brier"] <= 2.0
+    assert 0.0 <= scores["ece"] <= 1.0

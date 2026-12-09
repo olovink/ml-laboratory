@@ -136,3 +136,54 @@ def pairwise_wilcoxon(scores: np.ndarray, correction: str = "holm") -> dict[str,
         "pairs": pair_rows,
         "correction": correction,
     }
+
+
+def nemenyi_critical_difference(
+    mean_ranks: np.ndarray | list[float],
+    n_datasets: int,
+    alpha: float = 0.05,
+) -> dict[str, float]:
+    """Critical difference for the Nemenyi post-hoc test after Friedman.
+
+    Models whose mean ranks differ by at most the critical difference are not
+    significantly different at level ``alpha``.
+    """
+    ranks = np.asarray(mean_ranks, dtype=float)
+    n_models = len(ranks)
+    if n_models < 2:
+        raise ValueError("nemenyi_critical_difference needs at least 2 models")
+    if n_datasets < 2:
+        raise ValueError("nemenyi_critical_difference needs at least 2 datasets")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must be between 0 and 1")
+    q_alpha = float(stats.studentized_range.ppf(1.0 - alpha, n_models, np.inf) / np.sqrt(2.0))
+    critical_difference = q_alpha * np.sqrt(n_models * (n_models + 1) / (6.0 * n_datasets))
+    return {
+        "critical_difference": float(critical_difference),
+        "q_alpha": q_alpha,
+        "alpha": float(alpha),
+        "n_datasets": int(n_datasets),
+        "n_models": int(n_models),
+    }
+
+
+def rank_groups(
+    mean_ranks: np.ndarray | list[float], critical_difference: float
+) -> list[list[int]]:
+    """Maximal groups of models whose ranks differ by <= critical difference."""
+    ranks = np.asarray(mean_ranks, dtype=float)
+    order = np.argsort(ranks, kind="stable")
+    n_models = len(order)
+    groups: list[list[int]] = []
+    for start in range(n_models):
+        end = start
+        while (
+            end + 1 < n_models
+            and ranks[order[end + 1]] - ranks[order[start]] <= critical_difference
+        ):
+            end += 1
+        if end > start:
+            group = sorted(int(index) for index in order[start : end + 1])
+            if group not in groups:
+                groups.append(group)
+    return groups
