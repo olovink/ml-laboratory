@@ -196,13 +196,9 @@ class LogisticRegressionScratch(BaseClassifier):
             probabilities = softmax(logits)
             eps = 1e-15
             cross_entropy = -float(
-                np.mean(
-                    np.sum(targets * np.log(np.clip(probabilities, eps, 1.0)), axis=1)
-                )
+                np.mean(np.sum(targets * np.log(np.clip(probabilities, eps, 1.0)), axis=1))
             )
-            l2 = (
-                0.5 * self.regularization * float(np.sum((weights * penalty_mask) ** 2))
-            )
+            l2 = 0.5 * self.regularization * float(np.sum((weights * penalty_mask) ** 2))
             loss = cross_entropy + l2
             self.loss_history_.append(loss)
             gradient = (design.T @ (probabilities - targets)) / n_samples

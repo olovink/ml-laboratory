@@ -69,9 +69,7 @@ def load_iris() -> Dataset:
     return Dataset(
         X=np.asarray(bunch.data, dtype=float),
         y=np.asarray(bunch.target, dtype=int),
-        feature_names=_safe_feature_names(
-            list(bunch.feature_names), bunch.data.shape[1]
-        ),
+        feature_names=_safe_feature_names(list(bunch.feature_names), bunch.data.shape[1]),
         target_names=[str(v) for v in bunch.target_names],
         description=str(bunch.DESCR),
         task="classification",
@@ -86,9 +84,7 @@ def load_wine() -> Dataset:
     return Dataset(
         X=np.asarray(bunch.data, dtype=float),
         y=np.asarray(bunch.target, dtype=int),
-        feature_names=_safe_feature_names(
-            list(bunch.feature_names), bunch.data.shape[1]
-        ),
+        feature_names=_safe_feature_names(list(bunch.feature_names), bunch.data.shape[1]),
         target_names=[str(v) for v in bunch.target_names],
         description=str(bunch.DESCR),
         task="classification",
@@ -103,9 +99,7 @@ def load_breast_cancer() -> Dataset:
     return Dataset(
         X=np.asarray(bunch.data, dtype=float),
         y=np.asarray(bunch.target, dtype=int),
-        feature_names=_safe_feature_names(
-            list(bunch.feature_names), bunch.data.shape[1]
-        ),
+        feature_names=_safe_feature_names(list(bunch.feature_names), bunch.data.shape[1]),
         target_names=[str(v) for v in bunch.target_names],
         description=str(bunch.DESCR),
         task="classification",
@@ -135,9 +129,7 @@ def load_diabetes() -> Dataset:
     return Dataset(
         X=np.asarray(bunch.data, dtype=float),
         y=np.asarray(bunch.target, dtype=float),
-        feature_names=_safe_feature_names(
-            list(bunch.feature_names), bunch.data.shape[1]
-        ),
+        feature_names=_safe_feature_names(list(bunch.feature_names), bunch.data.shape[1]),
         target_names=None,
         description=str(bunch.DESCR),
         task="regression",
@@ -234,9 +226,7 @@ def load_classification_dataset(name: str = "iris") -> Dataset:
         "synthetic_classification": make_classification_dataset,
     }
     if normalized not in loaders:
-        raise ValueError(
-            f"Unknown classification dataset: {name}. Available: {sorted(loaders)}"
-        )
+        raise ValueError(f"Unknown classification dataset: {name}. Available: {sorted(loaders)}")
     return loaders[normalized]()
 
 

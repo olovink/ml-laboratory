@@ -13,9 +13,7 @@ from ml_lab.experiments.eda_experiment import run_eda_for_dataset
 
 
 def test_profile_dataframe_counts_missing_duplicates_and_stats() -> None:
-    df = pd.DataFrame(
-        {"a": [1.0, 3.0, None, 2.0], "b": ["x", "x", "y", "x"], "c": [1, 1, 1, 1]}
-    )
+    df = pd.DataFrame({"a": [1.0, 3.0, None, 2.0], "b": ["x", "x", "y", "x"], "c": [1, 1, 1, 1]})
     df = pd.concat([df, df.iloc[[0]]], ignore_index=True)
     profile = profile_dataframe(df)
     assert profile["shape"] == {"n_rows": 5, "n_columns": 3}

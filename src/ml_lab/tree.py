@@ -92,9 +92,7 @@ class DecisionTreeClassifierScratch(BaseClassifier):
     def _leaf(self, y: np.ndarray, n_samples: int) -> _Node:
         counts = np.bincount(y.astype(int), minlength=self.n_classes_).astype(float)
         total = counts.sum()
-        proba = (
-            counts / total if total else np.full(self.n_classes_, 1.0 / self.n_classes_)
-        )
+        proba = counts / total if total else np.full(self.n_classes_, 1.0 / self.n_classes_)
         return _Node(value=int(np.argmax(proba)), proba=proba, n_samples=n_samples)
 
     def _fit_node(self, X: np.ndarray, y: np.ndarray, depth: int) -> _Node:
@@ -114,9 +112,7 @@ class DecisionTreeClassifierScratch(BaseClassifier):
         n_features = X.shape[1]
 
         for feature in range(n_features):
-            for threshold in _candidate_thresholds(
-                X[:, feature], self.max_thresholds_per_feature
-            ):
+            for threshold in _candidate_thresholds(X[:, feature], self.max_thresholds_per_feature):
                 left_mask = X[:, feature] <= threshold
                 n_left = int(left_mask.sum())
                 n_right = n_samples - n_left
@@ -124,9 +120,7 @@ class DecisionTreeClassifierScratch(BaseClassifier):
                     continue
                 left_impurity = _gini(y[left_mask], self.n_classes_)
                 right_impurity = _gini(y[~left_mask], self.n_classes_)
-                weighted_impurity = (
-                    n_left * left_impurity + n_right * right_impurity
-                ) / n_samples
+                weighted_impurity = (n_left * left_impurity + n_right * right_impurity) / n_samples
                 gain = parent_impurity - weighted_impurity
                 if gain > best_gain:
                     best_gain = gain
@@ -221,9 +215,7 @@ class DecisionTreeRegressorScratch(BaseRegressor):
         best_threshold: float | None = None
 
         for feature in range(X.shape[1]):
-            for threshold in _candidate_thresholds(
-                X[:, feature], self.max_thresholds_per_feature
-            ):
+            for threshold in _candidate_thresholds(X[:, feature], self.max_thresholds_per_feature):
                 left_mask = X[:, feature] <= threshold
                 n_left = int(left_mask.sum())
                 n_right = n_samples - n_left

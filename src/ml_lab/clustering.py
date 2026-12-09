@@ -14,9 +14,7 @@ def _assign(X: np.ndarray, centers: np.ndarray) -> np.ndarray:
     return np.argmin(_squared_distances(X, centers), axis=1).astype(int)
 
 
-def _kmeans_plus_plus(
-    X: np.ndarray, n_clusters: int, rng: np.random.Generator
-) -> np.ndarray:
+def _kmeans_plus_plus(X: np.ndarray, n_clusters: int, rng: np.random.Generator) -> np.ndarray:
     n_samples = len(X)
     first_idx = int(rng.integers(0, n_samples))
     centers = [X[first_idx].copy()]

@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .experiments.benchmark import run_benchmark_experiment
 from .experiments.classification import run_classification_experiment
 from .experiments.clustering import run_clustering_experiment
 from .experiments.eda_experiment import run_eda, run_eda_csv
@@ -46,12 +47,17 @@ def run_all(reports_dir: Path, random_state: int = 42) -> Path:
     )
     print(f"Best clustering model: {clustering['best_model_name']}")
 
+    print("== Benchmark ==")
+    benchmark = run_benchmark_experiment(reports_dir=reports_dir, random_state=random_state)
+    print(f"Benchmark top model: {benchmark['top_model']}")
+
     print("== Report ==")
     report_path = render_full_report(
         reports_dir=reports_dir,
         classification=classification,
         regression=regression,
         clustering=clustering,
+        benchmark=benchmark,
         eda_paths=eda_paths,
     )
     _print_path("Report", report_path)
@@ -80,9 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="iris",
         help="iris, wine, breast_cancer, digits, diabetes, synthetic",
     )
-    eda.add_argument(
-        "--csv", type=Path, default=None, help="CSV path instead of a bundled dataset"
-    )
+    eda.add_argument("--csv", type=Path, default=None, help="CSV path instead of a bundled dataset")
     eda.add_argument("--target", default=None, help="Target column name for CSV")
     eda.add_argument(
         "--task",
@@ -91,25 +95,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Target type for CSV",
     )
 
-    classification = subparsers.add_parser(
-        "classification", help="Compare classification models"
-    )
+    classification = subparsers.add_parser("classification", help="Compare classification models")
     classification.add_argument(
         "--dataset", default="iris", help="iris, wine, breast_cancer, digits, synthetic"
     )
 
     regression = subparsers.add_parser("regression", help="Compare regression models")
-    regression.add_argument(
-        "--dataset", default="diabetes", choices=["diabetes", "synthetic"]
-    )
+    regression.add_argument("--dataset", default="diabetes", choices=["diabetes", "synthetic"])
 
     clustering = subparsers.add_parser("clustering", help="Compare clustering models")
-    clustering.add_argument(
-        "--dataset", default="synthetic", choices=["synthetic", "iris"]
+    clustering.add_argument("--dataset", default="synthetic", choices=["synthetic", "iris"])
+
+    benchmark = subparsers.add_parser(
+        "benchmark", help="Compare classification models across several datasets"
     )
+    benchmark.add_argument(
+        "--datasets",
+        nargs="+",
+        default=["iris", "wine", "breast_cancer"],
+        help="Any of: iris, wine, breast_cancer, digits, synthetic",
+    )
+    benchmark.add_argument("--cv", type=int, default=5, help="Number of CV folds")
 
     subparsers.add_parser(
-        "all", help="Run EDA + classification + regression + clustering + report"
+        "all",
+        help="Run EDA + classification + regression + clustering + benchmark + report",
     )
     subparsers.add_parser("test", help="Run pytest")
     return parser
@@ -156,6 +166,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         _print_path("Results", Path(summary["results_csv"]))
         print(f"Best model: {summary['best_model_name']}")
+        return 0
+
+    if args.command == "benchmark":
+        summary = run_benchmark_experiment(
+            tuple(args.datasets),
+            reports_dir=reports_dir,
+            random_state=random_state,
+            cv_folds=args.cv,
+        )
+        _print_path("Results", Path(summary["results_csv"]))
+        print(f"Top model: {summary['top_model']}")
         return 0
 
     if args.command == "all":

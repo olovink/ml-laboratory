@@ -55,13 +55,10 @@ class GaussianNBScratch(BaseClassifier):
         log_prior = np.log(np.clip(self.class_prior_, 1e-15, None))
         log_likelihood = -0.5 * (
             np.log(2.0 * np.pi * self.var_)[None, :, :]
-            + ((X_arr[:, None, :] - self.theta_[None, :, :]) ** 2)
-            / self.var_[None, :, :]
+            + ((X_arr[:, None, :] - self.theta_[None, :, :]) ** 2) / self.var_[None, :, :]
         )
         joint_log_likelihood = log_prior[None, :] + log_likelihood.sum(axis=2)
-        shifted = joint_log_likelihood - np.max(
-            joint_log_likelihood, axis=1, keepdims=True
-        )
+        shifted = joint_log_likelihood - np.max(joint_log_likelihood, axis=1, keepdims=True)
         exp = np.exp(shifted)
         return exp / exp.sum(axis=1, keepdims=True)
 

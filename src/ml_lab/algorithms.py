@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .clustering import KMeansScratch
+from .decomposition import PCAScratch
 from .knn import KNNClassifierScratch, KNNRegressorScratch
 from .linear_model import (
     LinearRegressionGDScratch,
@@ -25,5 +26,6 @@ __all__ = [
     "LinearRegressionScratch",
     "LogisticRegressionScratch",
     "MLPClassifierScratch",
+    "PCAScratch",
     "RidgeRegressionScratch",
 ]

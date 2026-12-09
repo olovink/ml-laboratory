@@ -56,14 +56,10 @@ def plot_confusion_matrix(
     matrix_arr = np.asarray(matrix, dtype=float)
     if normalize:
         row_sums = matrix_arr.sum(axis=1, keepdims=True)
-        shown = np.divide(
-            matrix_arr, row_sums, out=np.zeros_like(matrix_arr), where=row_sums != 0
-        )
+        shown = np.divide(matrix_arr, row_sums, out=np.zeros_like(matrix_arr), where=row_sums != 0)
     else:
         shown = matrix_arr
-    fig, ax = plt.subplots(
-        figsize=(max(5, 0.45 * len(labels) + 3), max(4, 0.45 * len(labels) + 3))
-    )
+    fig, ax = plt.subplots(figsize=(max(5, 0.45 * len(labels) + 3), max(4, 0.45 * len(labels) + 3)))
     image = ax.imshow(shown, cmap="Blues")
     ax.set_xticks(range(len(labels)), labels=labels, rotation=45, ha="right")
     ax.set_yticks(range(len(labels)), labels=labels)
@@ -100,9 +96,7 @@ def plot_regression_predictions(
     true = np.asarray(y_true, dtype=float)
     pred = np.asarray(y_pred, dtype=float)
     fig, ax = plt.subplots(figsize=(6, 6))
-    ax.scatter(
-        true, pred, alpha=0.65, color="#4C78A8", edgecolor="white", linewidth=0.3
-    )
+    ax.scatter(true, pred, alpha=0.65, color="#4C78A8", edgecolor="white", linewidth=0.3)
     low = float(min(true.min(), pred.min()))
     high = float(max(true.max(), pred.max()))
     ax.plot(
@@ -133,9 +127,7 @@ def plot_residuals(
     pred = np.asarray(y_pred, dtype=float)
     residuals = true - pred
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.scatter(
-        pred, residuals, alpha=0.65, color="#4C78A8", edgecolor="white", linewidth=0.3
-    )
+    ax.scatter(pred, residuals, alpha=0.65, color="#4C78A8", edgecolor="white", linewidth=0.3)
     ax.axhline(0.0, color="#E15759", linestyle="--")
     ax.set_xlabel("Prediction")
     ax.set_ylabel("Residual (truth - prediction)")
@@ -146,9 +138,7 @@ def plot_residuals(
     return output_path
 
 
-def plot_loss(
-    loss_history: list[float], output_path: Path, title: str = "Loss per epoch"
-) -> Path:
+def plot_loss(loss_history: list[float], output_path: Path, title: str = "Loss per epoch") -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(8, 4.5))
     ax.plot(loss_history, color="#4C78A8")
@@ -171,9 +161,9 @@ def plot_clustering(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     X_arr = np.asarray(X, dtype=float)
     if X_arr.shape[1] > 2:
-        from sklearn.decomposition import PCA
+        from .decomposition import PCAScratch
 
-        X_2d = PCA(n_components=2, random_state=42).fit_transform(X_arr)
+        X_2d = PCAScratch(n_components=2).fit_transform(X_arr)
         x_label = "PC1"
         y_label = "PC2"
     else:
@@ -195,6 +185,108 @@ def plot_clustering(
         ax.set_xlabel(x_label)
         ax.set_ylabel(y_label)
     fig.suptitle(title)
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=140, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def plot_roc_curves(
+    y_true: np.ndarray,
+    y_scores: np.ndarray,
+    classes: list[str],
+    output_path: Path,
+    title: str = "ROC curves (one-vs-rest)",
+) -> Path:
+    from .metrics import roc_auc_score, roc_curve
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    y = np.asarray(y_true)
+    scores = np.asarray(y_scores, dtype=float)
+    fig, ax = plt.subplots(figsize=(6.5, 6))
+    if scores.shape[1] == 2:
+        positive = 1
+        fpr, tpr, _ = roc_curve(y, scores[:, positive], pos_label=np.unique(y)[-1])
+        auc = roc_auc_score(y, scores)
+        ax.plot(fpr, tpr, color="#4C78A8", label=f"{classes[-1]} (AUC={auc:.3f})")
+    else:
+        for i, class_name in enumerate(classes):
+            y_binary = (y == np.unique(y)[i]).astype(int)
+            fpr, tpr, _ = roc_curve(y_binary, scores[:, i], pos_label=1)
+            auc = roc_auc_score(y_binary, scores[:, i])
+            ax.plot(fpr, tpr, label=f"{class_name} (AUC={auc:.3f})")
+        macro_auc = roc_auc_score(y, scores)
+        ax.set_title(f"{title}\nmacro AUC={macro_auc:.3f}")
+    ax.plot([0, 1], [0, 1], color="#9E9E9E", linestyle="--", label="chance")
+    ax.set_xlabel("False positive rate")
+    ax.set_ylabel("True positive rate")
+    if scores.shape[1] == 2:
+        ax.set_title(title)
+    ax.legend(fontsize=8, loc="lower right")
+    ax.set_xlim(-0.01, 1.01)
+    ax.set_ylim(-0.01, 1.01)
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=140, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def plot_k_sweep(
+    k_values: list[int],
+    inertia: list[float],
+    silhouette: list[float],
+    output_path: Path,
+    chosen_k: int,
+) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+    axes[0].plot(k_values, inertia, marker="o", color="#4C78A8")
+    axes[0].set_title("Elbow: inertia vs k")
+    axes[0].set_xlabel("k")
+    axes[0].set_ylabel("Inertia")
+    axes[1].plot(k_values, silhouette, marker="o", color="#59A14F")
+    axes[1].set_title("Silhouette vs k")
+    axes[1].set_xlabel("k")
+    axes[1].set_ylabel("Silhouette")
+    for ax in axes:
+        ax.axvline(chosen_k, color="#E15759", linestyle="--", label=f"chosen k={chosen_k}")
+        ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=140, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def plot_benchmark_heatmap(
+    models: list[str],
+    datasets: list[str],
+    values: np.ndarray,
+    output_path: Path,
+    title: str = "Cross-validated F1 macro",
+) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    matrix = np.asarray(values, dtype=float)
+    fig, ax = plt.subplots(
+        figsize=(max(6, 1.2 * len(datasets) + 3), max(5, 0.45 * len(models) + 2))
+    )
+    image = ax.imshow(matrix, cmap="viridis", vmin=np.nanmin(matrix), vmax=np.nanmax(matrix))
+    ax.set_xticks(range(len(datasets)), labels=datasets)
+    ax.set_yticks(range(len(models)), labels=models, fontsize=8)
+    ax.set_title(title)
+    fig.colorbar(image, ax=ax, shrink=0.8)
+    threshold = (np.nanmin(matrix) + np.nanmax(matrix)) / 2.0
+    for i in range(matrix.shape[0]):
+        for j in range(matrix.shape[1]):
+            if np.isfinite(matrix[i, j]):
+                ax.text(
+                    j,
+                    i,
+                    f"{matrix[i, j]:.3f}",
+                    ha="center",
+                    va="center",
+                    fontsize=7,
+                    color="white" if matrix[i, j] < threshold else "black",
+                )
     fig.tight_layout()
     fig.savefig(output_path, dpi=140, bbox_inches="tight")
     plt.close(fig)

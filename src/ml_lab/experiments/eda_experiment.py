@@ -28,9 +28,7 @@ def run_eda_for_dataset(dataset: Dataset, reports_dir: Path = Path("reports")) -
         "Feature distributions": plot_distributions(
             frame, figures_dir / f"eda_{name}_distributions.png"
         ),
-        "Correlation": plot_correlation(
-            frame, figures_dir / f"eda_{name}_correlation.png"
-        ),
+        "Correlation": plot_correlation(frame, figures_dir / f"eda_{name}_correlation.png"),
         "Target": plot_target(
             dataset, figures_dir / f"eda_{name}_target.png", target_column="target"
         ),
@@ -42,9 +40,7 @@ def run_eda_for_dataset(dataset: Dataset, reports_dir: Path = Path("reports")) -
     output_path.write_text(markdown, encoding="utf-8")
 
     profile_path = reports_dir / f"eda_{name}_profile.json"
-    profile_path.write_text(
-        json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    profile_path.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
     return output_path
 
 

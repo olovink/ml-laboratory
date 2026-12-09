@@ -73,9 +73,7 @@ class MLPClassifierScratch(BaseClassifier):
 
             eps = 1e-15
             cross_entropy = -float(
-                np.mean(
-                    np.sum(targets * np.log(np.clip(probabilities, eps, 1.0)), axis=1)
-                )
+                np.mean(np.sum(targets * np.log(np.clip(probabilities, eps, 1.0)), axis=1))
             )
             l2 = 0.5 * self.regularization * float(np.sum(W1**2) + np.sum(W2**2))
             loss = cross_entropy + l2

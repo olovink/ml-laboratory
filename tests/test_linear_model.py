@@ -62,9 +62,9 @@ def test_logistic_regression_learns_iris() -> None:
     X = np.asarray(iris.data, dtype=float)
     y = np.asarray(iris.target, dtype=int)
     X_scaled = StandardScaler().fit_transform(X)
-    model = LogisticRegressionScratch(
-        learning_rate=0.1, n_epochs=1000, regularization=1e-4
-    ).fit(X_scaled, y)
+    model = LogisticRegressionScratch(learning_rate=0.1, n_epochs=1000, regularization=1e-4).fit(
+        X_scaled, y
+    )
     accuracy = accuracy_score(y, model.predict(X_scaled))
     assert accuracy > 0.85
     probabilities = model.predict_proba(X_scaled)

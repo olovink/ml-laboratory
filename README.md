@@ -4,11 +4,12 @@ A reproducible machine-learning laboratory. It includes:
 
 - **Exploratory data analysis (EDA):** size, types, missing values, duplicates, statistics, target distributions, feature distributions, correlations;
 - **algorithms implemented from scratch with NumPy;**
-- **model training;**
-- **model comparison** on identical train/test splits and identical preprocessing within each experiment;
+- **model training and tuning:** holdout evaluation, stratified K-fold cross-validation, grid search;
+- **model comparison** on identical train/test splits and identical preprocessing within each experiment, plus a multi-dataset benchmark;
 - **scikit-learn baselines** for independent checks;
 - CSV/JSON results, PNG figures, Markdown reports;
-- unit tests for formulas, metrics, convergence, and algorithm correctness.
+- unit and integration tests for formulas, metrics, convergence, and algorithm correctness;
+- a GitHub Actions CI workflow that lints and tests on every push.
 
 ## Quick start
 
@@ -53,6 +54,8 @@ ml-lab regression --dataset synthetic
 ml-lab clustering --dataset synthetic
 ml-lab clustering --dataset iris
 
+ml-lab benchmark --datasets iris wine breast_cancer --cv 5
+
 ml-lab all
 ml-lab test
 ```
@@ -73,20 +76,22 @@ For CSV regression targets, use `--task regression`.
 | Classification | `LogisticRegressionScratch`, `KNNClassifierScratch`, `GaussianNBScratch`, `DecisionTreeClassifierScratch`, `MLPClassifierScratch` |
 | Regression | `KNNRegressorScratch`, `DecisionTreeRegressorScratch` |
 | Clustering | `KMeansScratch` with k-means++, repeated restarts, empty-cluster handling |
+| Dimensionality reduction | `PCAScratch` via SVD with explained variance ratios |
 | Neural network | one-hidden-layer MLP: sigmoid hidden layer + softmax output + cross-entropy + L2 + backpropagation |
+| Model selection | `KFold`, `StratifiedKFold`, `cross_validate`, `grid_search` |
 
 Public re-exports are available in `ml_lab.algorithms`.
 
 ### Metrics
 
-- Classification: accuracy, precision, recall, F1 (`macro`, `micro`, `weighted`, `binary`), confusion matrix, classification report.
+- Classification: accuracy, precision, recall, F1 (`macro`, `micro`, `weighted`, `binary`), confusion matrix, classification report, ROC AUC (binary and one-vs-rest multiclass), ROC curves.
 - Regression: MAE, MSE, RMSE, R².
 - Clustering: inertia, silhouette, adjusted Rand index.
 - Scratch training saves `loss_history_` where applicable.
 
 ### Preprocessing
 
-- `StandardScaler`, fitted **only on training data**;
+- `StandardScaler`, fitted **only on training data** (and inside each CV fold);
 - train/test split;
 - intercept handling;
 - numeric feature checks;
@@ -100,9 +105,11 @@ Public re-exports are available in `ml_lab.algorithms`.
 - `random_state=42`;
 - `stratify=y`;
 - feature scaling;
+- 5-fold stratified cross-validation on the training set for every model;
 - scratch models + sklearn baselines: KNN, Logistic Regression, GaussianNB, Decision Tree, Random Forest, Gradient Boosting, SVM RBF, LDA;
-- metrics: accuracy, macro precision, macro recall, macro F1, fit/predict time;
-- confusion matrix for the best model by macro F1;
+- metrics: holdout accuracy / F1 / ROC AUC, CV F1 macro (mean ± std), fit/predict time;
+- best model selected by CV F1 macro (holdout F1 as fallback);
+- confusion matrix and ROC curves for the best model;
 - outputs:
   - `reports/classification_results.csv`
   - `reports/classification_results.json`
@@ -116,9 +123,10 @@ Public re-exports are available in `ml_lab.algorithms`.
 - train/test split: 75% / 25%;
 - `random_state=42`;
 - feature scaling; target is not scaled;
+- 5-fold cross-validation on the training set;
 - scratch OLS, Ridge, Gradient Descent, KNN, Decision Tree + sklearn Linear Regression, Ridge, KNN, Decision Tree, Random Forest, Gradient Boosting, SVR;
-- metrics: MAE, MSE, RMSE, R², fit/predict time;
-- best model by RMSE;
+- metrics: holdout MAE, MSE, RMSE, R² and CV RMSE (mean ± std), fit/predict time;
+- best model selected by CV RMSE (holdout RMSE as fallback);
 - predictions-vs-actual and residual plots;
 - outputs:
   - `reports/regression_results.csv`
@@ -128,17 +136,30 @@ Public re-exports are available in `ml_lab.algorithms`.
 
 ### Clustering
 
-- synthetic Gaussian blobs;
-- k=4;
+- synthetic Gaussian blobs (or Iris);
 - `StandardScaler`;
 - `KMeansScratch` vs `sklearn.cluster.KMeans`;
 - inertia, silhouette, adjusted Rand index;
-- cluster visualization through PCA when there are more than two features;
+- k-sweep over k=2..9 with inertia/silhouette plots and a silhouette-based suggested k;
+- cluster visualization through `PCAScratch` when there are more than two features;
 - outputs:
   - `reports/clustering_results.csv`
   - `reports/clustering_results.json`
   - `reports/clustering_best_model.json`
+  - `reports/clustering_k_sweep.csv`
   - `reports/figures/clustering_*.png`
+
+### Benchmark across datasets
+
+- every classification model evaluated on Iris, Wine and Breast Cancer;
+- stratified 5-fold CV with scaling inside each fold;
+- per-dataset ranks averaged across datasets;
+- outputs:
+  - `reports/benchmark_results.csv`
+  - `reports/benchmark_ranking.csv`
+  - `reports/benchmark_results.json`
+  - `reports/benchmark.md`
+  - `reports/figures/benchmark_f1_heatmap.png`
 
 ### EDA
 
@@ -152,23 +173,27 @@ For bundled and CSV data, the lab creates:
 
 ## Last `ml-lab all` run
 
-The following are actual results from the last local run in this repository. The full generated table is in `reports/report.md`. Numbers can change slightly after changes; `random_state=42` makes experiments reproducible. Runtime depends on the machine.
+The following are actual results from the last local run in this repository. The full generated table is in `reports/report.md`. Numbers can change slightly after changes; `random_state=42` makes experiments reproducible. Runtime depends on the machine (about 37 seconds locally).
 
 ### Classification / Iris
 
-Best by macro F1: **`sklearn LDA`**, accuracy = **1.000**, F1 macro = **1.000**.
+Best by CV F1 macro: **`sklearn LDA`**, holdout accuracy = **1.000**, holdout F1 macro = **1.000**, ROC AUC = **1.000**, CV F1 macro = **0.9738 ± 0.0340**.
 
-Best scratch model in this run: **`Logistic Regression scratch`**, accuracy = **0.9474**, F1 macro = **0.9487**.
+Best scratch model in this run: **`Logistic Regression scratch`**, holdout F1 macro = **0.9487**, CV F1 macro = **0.9654 ± 0.0316**.
 
 ### Regression / Diabetes
 
-Best by RMSE: **`Ridge scratch alpha=1`**, RMSE = **53.32**, R² = **0.4859**, MAE = **41.51**.
+Best by CV RMSE: **`Ridge scratch alpha=1`**, holdout RMSE = **53.32**, R² = **0.4859**, MAE = **41.51**, CV RMSE = **55.55 ± 3.20**.
 
-Closed-form scratch OLS RMSE = **53.37**, R² = **0.4849**; scratch Ridge improves slightly over scratch OLS on this holdout.
+Closed-form scratch OLS holdout RMSE = **53.37**, R² = **0.4849**; scratch Ridge improves slightly over scratch OLS on this holdout.
 
 ### Clustering / synthetic blobs
 
-Both **`KMeansScratch`** and sklearn KMeans recovered the 4 clusters: adjusted Rand = **1.000**, silhouette ≈ **0.8694**, inertia ≈ **7.516**. `KMeansScratch` is listed first among equal-silhouette results in the generated table.
+Both **`KMeansScratch`** and sklearn KMeans recovered the 4 clusters: adjusted Rand = **1.000**, silhouette ≈ **0.8694**, inertia ≈ **7.516**. The k-sweep also suggests k=4 by silhouette. `KMeansScratch` is listed first among equal-silhouette results in the generated table.
+
+### Multi-dataset benchmark
+
+Top model by mean rank across Iris, Wine and Breast Cancer: **`MLP scratch 16 hidden`** (mean rank **2.33**, mean F1 macro **0.9697**), followed closely by `Logistic Regression scratch` (2.33 / 0.9695) and `sklearn Logistic Regression` (2.33 / 0.9678).
 
 ## Structure
 
@@ -178,16 +203,19 @@ src/ml_lab/
   base.py                # estimator base classes
   clustering.py          # KMeansScratch
   datasets.py            # synthetic + sklearn datasets, Dataset
+  decomposition.py       # PCAScratch
   eda.py                 # profiling + plots + markdown
   knn.py                 # KNN classifier/regressor
   linear_model.py        # linear + logistic regression
-  metrics.py             # metrics
+  metrics.py             # metrics incl. ROC AUC / ROC curves
+  model_selection.py     # KFold, StratifiedKFold, cross_validate, grid_search
   naive_bayes.py         # Gaussian Naive Bayes
   neural_network.py      # MLP from scratch
-  plotting.py            # comparison/confusion/regression/clustering plots
+  plotting.py            # comparison/confusion/ROC/regression/clustering/benchmark plots
   preprocessing.py       # scaler, shape checks, softmax/sigmoid
   tree.py                # CART decision trees
   experiments/
+    benchmark.py
     classification.py
     clustering.py
     eda_experiment.py
@@ -198,6 +226,7 @@ src/ml_lab/
 tests/                    # unit + integration-style tests
 reports/                  # generated artifacts
 data/                     # local CSV/datasets
+.github/workflows/ci.yml  # lint + tests on GitHub Actions
 ```
 
 ## Add your own algorithm
@@ -205,7 +234,7 @@ data/                     # local CSV/datasets
 1. Implement `fit` / `predict`; add `predict_proba` for probabilistic classification.
 2. Inherit from `BaseClassifier` or `BaseRegressor` if useful.
 3. Test it on a simple example where the answer is known in advance.
-4. Add it to `models` in `experiments/classification.py`, `experiments/regression.py`, or `experiments/clustering.py`.
+4. Add it to `build_classification_models`, `build_regression_models`, or the clustering experiment.
 5. Reuse `X_train_s`, `X_test_s`, `y_train`, `y_test`, scaler, and metrics.
 6. Add tests. Do not modify test data just to make a check pass; fix the underlying error.
 
@@ -252,7 +281,7 @@ ml-lab test
 
 Tests cover, among other things:
 
-- agreement with scikit-learn metrics;
+- agreement with scikit-learn metrics (including ROC AUC);
 - recovery of known linear coefficients;
 - Ridge `alpha=0` vs OLS;
 - Gradient Descent convergence;
@@ -260,7 +289,10 @@ Tests cover, among other things:
 - KNN, CART, XOR, Gaussian Naive Bayes;
 - KMeans on two known blobs;
 - MLP loss reduction + accuracy;
+- PCA explained variance vs scikit-learn and inverse-transform roundtrip;
+- K-fold coverage, stratified balance, cross-validation and grid search;
 - EDA and artifact generation;
+- end-to-end classification, regression, clustering and benchmark experiments;
 - scaler/softmax zero-division safety;
 - shape and NaN errors.
 
@@ -269,7 +301,7 @@ Tests cover, among other things:
 - Scratch implementations are written for clarity and verification, not production performance.
 - Decision Tree scratch uses greedy CART with a capped number of thresholds per feature; no pruning or feature subsampling.
 - MLP scratch is one hidden layer, full-batch, sigmoid; it is not a replacement for PyTorch/JAX.
-- KMeans assumes numeric features, spherical clusters, and known k.
+- KMeans assumes numeric features, spherical clusters, and known k; the k-sweep is only a heuristic.
 - `RidgeRegressionScratch` is closed-form L2, not regularized Gradient Descent.
-- Experiments compare quality on one holdout; statistically stronger conclusions need cross-validation and repeated runs.
+- Experiments use one holdout plus single-run K-fold CV; statistically stronger conclusions need repeated CV with different seeds.
 - EDA without a target is supported for CSV; training CLI experiments currently use bundled numeric datasets.

@@ -17,9 +17,7 @@ def check_X(X: np.ndarray | list[list[float]] | list[float]) -> np.ndarray:
     return arr
 
 
-def check_y(
-    y: np.ndarray | list[int] | list[float], n_samples: int | None = None
-) -> np.ndarray:
+def check_y(y: np.ndarray | list[int] | list[float], n_samples: int | None = None) -> np.ndarray:
     arr = np.asarray(y)
     if arr.ndim != 1:
         raise ValueError("y must be a one-dimensional array")

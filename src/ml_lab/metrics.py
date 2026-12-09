@@ -22,9 +22,7 @@ def _check_1d(
     return true, pred
 
 
-def accuracy_score(
-    y_true: Sequence[int] | np.ndarray, y_pred: Sequence[int] | np.ndarray
-) -> float:
+def accuracy_score(y_true: Sequence[int] | np.ndarray, y_pred: Sequence[int] | np.ndarray) -> float:
     true, pred = _check_1d(y_true, y_pred)
     return float(np.mean(true == pred))
 
@@ -57,9 +55,7 @@ def _per_class_prf(
     precision = np.divide(
         tp, predicted_positive, out=np.zeros_like(tp), where=predicted_positive != 0
     )
-    recall = np.divide(
-        tp, actual_positive, out=np.zeros_like(tp), where=actual_positive != 0
-    )
+    recall = np.divide(tp, actual_positive, out=np.zeros_like(tp), where=actual_positive != 0)
     denominator = precision + recall
     f1 = np.divide(
         2 * precision * recall,
@@ -124,11 +120,7 @@ def _micro_prf(y_true: np.ndarray, y_pred: np.ndarray, metric: str) -> float:
     if metric == "f1":
         precision = tp / predicted_positive if predicted_positive else 0.0
         recall = tp / actual_positive if actual_positive else 0.0
-        return (
-            float(2 * precision * recall / (precision + recall))
-            if precision + recall
-            else 0.0
-        )
+        return float(2 * precision * recall / (precision + recall)) if precision + recall else 0.0
     raise ValueError(metric)
 
 
@@ -203,11 +195,7 @@ def classification_report(
     true, pred = _check_1d(y_true, y_pred)
     label_values = _labels_from_data(true, pred, None)
     precision, recall, f1, support = _per_class_prf(true, pred, label_values)
-    names = (
-        list(target_names)
-        if target_names is not None
-        else [str(v) for v in label_values]
-    )
+    names = list(target_names) if target_names is not None else [str(v) for v in label_values]
     report: dict[str, dict[str, float]] = {}
     for i, name in enumerate(names[: len(label_values)]):
         report[name] = {
@@ -229,15 +217,9 @@ def classification_report(
         "support": float(len(true)),
     }
     report["weighted avg"] = {
-        "precision": float(np.dot(precision, support) / support.sum())
-        if support.sum()
-        else 0.0,
-        "recall": float(np.dot(recall, support) / support.sum())
-        if support.sum()
-        else 0.0,
-        "f1-score": float(np.dot(f1, support) / support.sum())
-        if support.sum()
-        else 0.0,
+        "precision": float(np.dot(precision, support) / support.sum()) if support.sum() else 0.0,
+        "recall": float(np.dot(recall, support) / support.sum()) if support.sum() else 0.0,
+        "f1-score": float(np.dot(f1, support) / support.sum()) if support.sum() else 0.0,
         "support": float(len(true)),
     }
     return report
@@ -279,9 +261,7 @@ def root_mean_squared_error(
     return float(np.sqrt(mean_squared_error(y_true, y_pred)))
 
 
-def r2_score(
-    y_true: Sequence[float] | np.ndarray, y_pred: Sequence[float] | np.ndarray
-) -> float:
+def r2_score(y_true: Sequence[float] | np.ndarray, y_pred: Sequence[float] | np.ndarray) -> float:
     true, pred = _check_1d(y_true, y_pred)
     true_f = true.astype(float)
     pred_f = pred.astype(float)
@@ -303,6 +283,107 @@ def regression_metrics(
     }
 
 
+def _rankdata(values: np.ndarray) -> np.ndarray:
+    """Average ranks (1-based), with ties receiving their mean rank."""
+    values_arr = np.asarray(values, dtype=float)
+    order = np.argsort(values_arr, kind="mergesort")
+    ranks = np.empty(len(values_arr), dtype=float)
+    sorted_values = values_arr[order]
+    i = 0
+    while i < len(values_arr):
+        j = i
+        while j + 1 < len(values_arr) and sorted_values[j + 1] == sorted_values[i]:
+            j += 1
+        average_rank = (i + j) / 2.0 + 1.0
+        ranks[order[i : j + 1]] = average_rank
+        i = j + 1
+    return ranks
+
+
+def _binary_roc_auc(y_binary: np.ndarray, scores: np.ndarray) -> float:
+    n_pos = int(y_binary.sum())
+    n_neg = len(y_binary) - n_pos
+    if n_pos == 0 or n_neg == 0:
+        return float("nan")
+    ranks = _rankdata(scores)
+    return float((ranks[y_binary == 1].sum() - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg))
+
+
+def roc_auc_score(
+    y_true: Sequence[int] | np.ndarray,
+    y_score: Sequence[float] | np.ndarray,
+    average: Literal["macro", "weighted"] = "macro",
+) -> float:
+    """Area under the ROC curve.
+
+    Binary: ``y_score`` is the score of the positive (larger) class, or a
+    two-column probability matrix whose last column is the positive class.
+    Multiclass: ``y_score`` must be an (n_samples, n_classes) matrix with
+    columns ordered like ``np.unique(y_true)``; one-vs-rest AUCs are averaged.
+    """
+    y = np.asarray(y_true)
+    scores = np.asarray(y_score, dtype=float)
+    if y.ndim != 1:
+        raise ValueError("y_true must be one-dimensional")
+    if len(y) != len(scores):
+        raise ValueError("y_true and y_score have different lengths")
+    classes = np.unique(y)
+    if len(classes) < 2:
+        raise ValueError("roc_auc_score needs at least two classes")
+    if scores.ndim == 2:
+        if scores.shape[1] != len(classes):
+            raise ValueError("y_score columns must match the number of classes")
+        if len(classes) == 2:
+            scores = scores[:, 1]
+    elif len(classes) > 2:
+        raise ValueError("multiclass roc_auc_score requires a probability matrix")
+    if len(classes) == 2:
+        return _binary_roc_auc((y == classes[-1]).astype(int), scores)
+    aucs = np.array(
+        [_binary_roc_auc((y == c).astype(int), scores[:, i]) for i, c in enumerate(classes)]
+    )
+    if average == "weighted":
+        weights = np.array([np.mean(y == c) for c in classes])
+        valid = np.isfinite(aucs)
+        if not np.any(valid):
+            return float("nan")
+        return float(np.sum(aucs[valid] * weights[valid]) / np.sum(weights[valid]))
+    if average == "macro":
+        return float(np.nanmean(aucs))
+    raise ValueError(f"Unknown average={average}")
+
+
+def roc_curve(
+    y_true: Sequence[int] | np.ndarray,
+    y_score: Sequence[float] | np.ndarray,
+    pos_label: int | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compute false-positive rate, true-positive rate and thresholds."""
+    y = np.asarray(y_true)
+    scores = np.asarray(y_score, dtype=float)
+    if y.ndim != 1 or scores.ndim != 1 or len(y) != len(scores):
+        raise ValueError("y_true and y_score must be one-dimensional and of equal length")
+    if pos_label is None:
+        pos_label = int(np.unique(y)[-1])
+    y_binary = (y == pos_label).astype(int)
+    n_pos = int(y_binary.sum())
+    n_neg = len(y_binary) - n_pos
+    if n_pos == 0 or n_neg == 0:
+        raise ValueError("roc_curve needs both positive and negative samples")
+    order = np.argsort(-scores, kind="mergesort")
+    sorted_scores = scores[order]
+    sorted_y = y_binary[order]
+    tps = np.cumsum(sorted_y)
+    fps = np.cumsum(1 - sorted_y)
+    tpr = tps / n_pos
+    fpr = fps / n_neg
+    return (
+        np.concatenate([[0.0], fpr]),
+        np.concatenate([[0.0], tpr]),
+        np.concatenate([[float("inf")], sorted_scores]),
+    )
+
+
 def clustering_metrics(
     X: np.ndarray, labels: np.ndarray, true_labels: np.ndarray | None = None
 ) -> dict[str, float]:
@@ -316,7 +397,5 @@ def clustering_metrics(
     else:
         result["silhouette"] = float("nan")
     if true_labels is not None:
-        result["adjusted_rand"] = float(
-            adjusted_rand_score(np.asarray(true_labels), labels_arr)
-        )
+        result["adjusted_rand"] = float(adjusted_rand_score(np.asarray(true_labels), labels_arr))
     return result

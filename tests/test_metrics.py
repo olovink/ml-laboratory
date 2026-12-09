@@ -56,9 +56,7 @@ def test_regression_metrics_match_sklearn() -> None:
     y_pred = np.array([2.5, 0.0, 2.1, 7.8, 3.9])
     assert mean_absolute_error(y_true, y_pred) == pytest.approx(sk_mae(y_true, y_pred))
     assert mean_squared_error(y_true, y_pred) == pytest.approx(sk_mse(y_true, y_pred))
-    assert root_mean_squared_error(y_true, y_pred) == pytest.approx(
-        np.sqrt(sk_mse(y_true, y_pred))
-    )
+    assert root_mean_squared_error(y_true, y_pred) == pytest.approx(np.sqrt(sk_mse(y_true, y_pred)))
     assert r2_score(y_true, y_pred) == pytest.approx(sk_r2(y_true, y_pred))
     metrics = regression_metrics(y_true, y_pred)
     assert set(metrics) == {"mae", "mse", "rmse", "r2"}

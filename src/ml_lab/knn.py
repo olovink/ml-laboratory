@@ -46,9 +46,7 @@ class KNNClassifierScratch(BaseClassifier):
         probabilities = np.zeros((X_arr.shape[0], n_classes), dtype=float)
         for i, query in enumerate(X_arr):
             neighbor_ids = self._neighbor_ids(query, k_eff)
-            counts = np.bincount(
-                self.y_train_[neighbor_ids], minlength=n_classes
-            ).astype(float)
+            counts = np.bincount(self.y_train_[neighbor_ids], minlength=n_classes).astype(float)
             probabilities[i, :] = counts / counts.sum()
         return probabilities
 

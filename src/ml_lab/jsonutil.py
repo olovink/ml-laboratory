@@ -26,9 +26,7 @@ def to_jsonable(value: Any) -> Any:
 
 def write_json(path: Path, value: Any) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(to_jsonable(value), ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    path.write_text(json.dumps(to_jsonable(value), ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 
 

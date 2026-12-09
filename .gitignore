@@ -17,6 +17,7 @@ reports/figures/*.png
 reports/*.csv
 reports/*.json
 reports/report.md
+reports/benchmark.md
 reports/eda_*.md
 
 # Local data

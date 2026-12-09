@@ -28,15 +28,11 @@ def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
     """Return a JSON-serializable profile of a pandas DataFrame."""
     n_rows, n_columns = df.shape
     missing_counts = df.isna().sum()
-    missing_percent = (
-        (missing_counts / n_rows * 100.0) if n_rows else missing_counts * 0.0
-    )
+    missing_percent = (missing_counts / n_rows * 100.0) if n_rows else missing_counts * 0.0
     duplicated_rows = int(df.duplicated().sum())
     dtypes = {str(col): str(dtype) for col, dtype in df.dtypes.items()}
     numeric_columns = [str(col) for col in df.select_dtypes(include=np.number).columns]
-    categorical_columns = [
-        str(col) for col in df.columns if str(col) not in numeric_columns
-    ]
+    categorical_columns = [str(col) for col in df.columns if str(col) not in numeric_columns]
 
     numeric_summary: list[dict[str, Any]] = []
     for col in df.select_dtypes(include=np.number).columns:
@@ -75,8 +71,7 @@ def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
                 "column": str(col),
                 "n_unique": int(df[col].nunique(dropna=True)),
                 "top_values": [
-                    {"value": str(idx), "count": int(count)}
-                    for idx, count in value_counts.items()
+                    {"value": str(idx), "count": int(count)} for idx, count in value_counts.items()
                 ],
             }
         )
@@ -90,17 +85,11 @@ def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
         "missing": {
             "total_cells_missing": int(missing_counts.sum()),
             "columns_with_missing": int((missing_counts > 0).sum()),
-            "per_column_count": {
-                str(col): int(missing_counts[col]) for col in df.columns
-            },
-            "per_column_percent": {
-                str(col): float(missing_percent[col]) for col in df.columns
-            },
+            "per_column_count": {str(col): int(missing_counts[col]) for col in df.columns},
+            "per_column_percent": {str(col): float(missing_percent[col]) for col in df.columns},
         },
         "duplicated_rows": duplicated_rows,
-        "n_unique_per_column": {
-            str(col): int(df[col].nunique(dropna=True)) for col in df.columns
-        },
+        "n_unique_per_column": {str(col): int(df[col].nunique(dropna=True)) for col in df.columns},
         "numeric_summary": numeric_summary,
         "categorical_summary": categorical_summary,
     }
@@ -141,9 +130,7 @@ def profile_dataset(dataset: Dataset, target_column: str = "target") -> dict[str
                 )
             profile["target_distribution"] = target_distribution
         else:
-            target_numeric = pd.to_numeric(
-                pd.Series(dataset.y), errors="coerce"
-            ).dropna()
+            target_numeric = pd.to_numeric(pd.Series(dataset.y), errors="coerce").dropna()
             profile["target_distribution"] = {
                 "count": int(target_numeric.count()),
                 "mean": float(target_numeric.mean()) if len(target_numeric) else None,
@@ -154,9 +141,7 @@ def profile_dataset(dataset: Dataset, target_column: str = "target") -> dict[str
     return profile
 
 
-def plot_distributions(
-    df: pd.DataFrame, output_path: Path, max_columns: int = 12
-) -> Path:
+def plot_distributions(df: pd.DataFrame, output_path: Path, max_columns: int = 12) -> Path:
     numeric = df.select_dtypes(include=np.number)
     columns = list(numeric.columns[:max_columns])
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -209,9 +194,7 @@ def plot_correlation(df: pd.DataFrame, output_path: Path) -> Path:
             rotation=90,
             fontsize=8,
         )
-        ax.set_yticks(
-            range(len(corr.columns)), labels=[str(c) for c in corr.columns], fontsize=8
-        )
+        ax.set_yticks(range(len(corr.columns)), labels=[str(c) for c in corr.columns], fontsize=8)
         fig.colorbar(image, ax=ax, shrink=0.8)
         ax.set_title("Feature correlation")
     fig.tight_layout()
@@ -220,9 +203,7 @@ def plot_correlation(df: pd.DataFrame, output_path: Path) -> Path:
     return output_path
 
 
-def plot_target(
-    dataset: Dataset, output_path: Path, target_column: str = "target"
-) -> Path:
+def plot_target(dataset: Dataset, output_path: Path, target_column: str = "target") -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(8, 4.5))
     if dataset.y is None:
@@ -243,9 +224,7 @@ def plot_target(
         ax.set_ylabel("Count")
         ax.tick_params(axis="x", rotation=30)
     else:
-        values = (
-            pd.to_numeric(pd.Series(dataset.y), errors="coerce").dropna().to_numpy()
-        )
+        values = pd.to_numeric(pd.Series(dataset.y), errors="coerce").dropna().to_numpy()
         ax.hist(values, bins=30, color="#F28E2B", edgecolor="white")
         ax.set_title("Target distribution")
         ax.set_xlabel(target_column)
@@ -339,9 +318,7 @@ def render_eda_markdown(
     else:
         lines.append("No target specified.")
     if correlations:
-        lines.extend(
-            ["", "## Strongest correlations", "", "| A | B | r |", "|---|---|---:|"]
-        )
+        lines.extend(["", "## Strongest correlations", "", "| A | B | r |", "|---|---|---:|"])
         for row in correlations:
             lines.append(
                 f"| `{row['feature_a']}` | `{row['feature_b']}` | {row['correlation']:.4f} |"
