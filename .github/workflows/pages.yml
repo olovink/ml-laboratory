@@ -29,6 +29,8 @@ jobs:
       - name: Render HTML site
         run: ml-lab --reports-dir site_content site
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site_content/site
