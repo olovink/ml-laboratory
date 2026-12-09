@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Literal
+
+import numpy as np
+
+AverageKind = Literal["macro", "micro", "weighted", "binary"]
+
+
+def _check_1d(
+    y_true: Sequence[int] | np.ndarray, y_pred: Sequence[int] | np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    true = np.asarray(y_true)
+    pred = np.asarray(y_pred)
+    if true.ndim != 1 or pred.ndim != 1:
+        raise ValueError("y_true and y_pred must be one-dimensional arrays")
+    if len(true) != len(pred):
+        raise ValueError("y_true and y_pred have different lengths")
+    if len(true) == 0:
+        raise ValueError("Cannot compute metrics for an empty array")
+    return true, pred
+
+
+def accuracy_score(
+    y_true: Sequence[int] | np.ndarray, y_pred: Sequence[int] | np.ndarray
+) -> float:
+    true, pred = _check_1d(y_true, y_pred)
+    return float(np.mean(true == pred))
+
+
+def confusion_matrix(
+    y_true: Sequence[int] | np.ndarray,
+    y_pred: Sequence[int] | np.ndarray,
+    labels: Sequence[int] | None = None,
+) -> np.ndarray:
+    true, pred = _check_1d(y_true, y_pred)
+    if labels is None:
+        label_values = np.unique(np.concatenate([true, pred])).tolist()
+    else:
+        label_values = list(labels)
+    label_to_idx = {label: i for i, label in enumerate(label_values)}
+    matrix = np.zeros((len(label_values), len(label_values)), dtype=int)
+    for actual, predicted in zip(true, pred, strict=True):
+        if actual in label_to_idx and predicted in label_to_idx:
+            matrix[label_to_idx[actual], label_to_idx[predicted]] += 1
+    return matrix
+
+
+def _per_class_prf(
+    y_true: np.ndarray, y_pred: np.ndarray, labels: list[int]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    matrix = confusion_matrix(y_true, y_pred, labels=labels).astype(float)
+    tp = np.diag(matrix)
+    predicted_positive = matrix.sum(axis=0)
+    actual_positive = matrix.sum(axis=1)
+    precision = np.divide(
+        tp, predicted_positive, out=np.zeros_like(tp), where=predicted_positive != 0
+    )
+    recall = np.divide(
+        tp, actual_positive, out=np.zeros_like(tp), where=actual_positive != 0
+    )
+    denominator = precision + recall
+    f1 = np.divide(
+        2 * precision * recall,
+        denominator,
+        out=np.zeros_like(tp),
+        where=denominator != 0,
+    )
+    support = actual_positive
+    return precision, recall, f1, support
+
+
+def _average(
+    values: np.ndarray,
+    support: np.ndarray,
+    average: AverageKind,
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    pos_label: int = 1,
+    label_values: list[int] | None = None,
+) -> float:
+    if average == "macro":
+        return float(np.mean(values))
+    if average == "weighted":
+        if support.sum() == 0:
+            return 0.0
+        return float(np.dot(values, support) / support.sum())
+    if average == "micro":
+        # Micro precision, recall and F1 coincide for single-label multiclass
+        # data; callers dispatch to explicit micro calculations before reaching
+        # this helper. Keep a defensive fallback.
+        return _micro_prf(y_true, y_pred, "f1")
+    if average == "binary":
+        labels = (
+            label_values
+            if label_values is not None
+            else sorted(np.unique(np.concatenate([y_true, y_pred])).tolist())
+        )
+        if pos_label not in labels:
+            return 0.0
+        idx = labels.index(pos_label)
+        return float(values[idx]) if idx < len(values) else 0.0
+    raise ValueError(f"Unknown average={average}")
+
+
+def _labels_from_data(
+    y_true: np.ndarray, y_pred: np.ndarray, labels: Sequence[int] | None
+) -> list[int]:
+    if labels is not None:
+        return list(labels)
+    return sorted(np.unique(np.concatenate([y_true, y_pred])).tolist())
+
+
+def _micro_prf(y_true: np.ndarray, y_pred: np.ndarray, metric: str) -> float:
+    matrix = confusion_matrix(y_true, y_pred).astype(float)
+    tp = np.diag(matrix).sum()
+    predicted_positive = matrix.sum(axis=0).sum()
+    actual_positive = matrix.sum(axis=1).sum()
+    if metric == "precision":
+        return float(tp / predicted_positive) if predicted_positive else 0.0
+    if metric == "recall":
+        return float(tp / actual_positive) if actual_positive else 0.0
+    if metric == "f1":
+        precision = tp / predicted_positive if predicted_positive else 0.0
+        recall = tp / actual_positive if actual_positive else 0.0
+        return (
+            float(2 * precision * recall / (precision + recall))
+            if precision + recall
+            else 0.0
+        )
+    raise ValueError(metric)
+
+
+def precision_score(
+    y_true: Sequence[int] | np.ndarray,
+    y_pred: Sequence[int] | np.ndarray,
+    average: AverageKind = "macro",
+    labels: Sequence[int] | None = None,
+    pos_label: int = 1,
+) -> float:
+    true, pred = _check_1d(y_true, y_pred)
+    if average == "micro":
+        return _micro_prf(true, pred, "precision")
+    label_values = _labels_from_data(true, pred, labels)
+    precision, _, _, support = _per_class_prf(true, pred, label_values)
+    return _average(
+        precision,
+        support,
+        average,
+        true,
+        pred,
+        pos_label=pos_label,
+        label_values=label_values,
+    )
+
+
+def recall_score(
+    y_true: Sequence[int] | np.ndarray,
+    y_pred: Sequence[int] | np.ndarray,
+    average: AverageKind = "macro",
+    labels: Sequence[int] | None = None,
+    pos_label: int = 1,
+) -> float:
+    true, pred = _check_1d(y_true, y_pred)
+    if average == "micro":
+        return _micro_prf(true, pred, "recall")
+    label_values = _labels_from_data(true, pred, labels)
+    _, recall, _, support = _per_class_prf(true, pred, label_values)
+    return _average(
+        recall,
+        support,
+        average,
+        true,
+        pred,
+        pos_label=pos_label,
+        label_values=label_values,
+    )
+
+
+def f1_score(
+    y_true: Sequence[int] | np.ndarray,
+    y_pred: Sequence[int] | np.ndarray,
+    average: AverageKind = "macro",
+    labels: Sequence[int] | None = None,
+    pos_label: int = 1,
+) -> float:
+    true, pred = _check_1d(y_true, y_pred)
+    if average == "micro":
+        return _micro_prf(true, pred, "f1")
+    label_values = _labels_from_data(true, pred, labels)
+    _, _, f1, support = _per_class_prf(true, pred, label_values)
+    return _average(
+        f1, support, average, true, pred, pos_label=pos_label, label_values=label_values
+    )
+
+
+def classification_report(
+    y_true: Sequence[int] | np.ndarray,
+    y_pred: Sequence[int] | np.ndarray,
+    target_names: Sequence[str] | None = None,
+) -> dict[str, dict[str, float]]:
+    true, pred = _check_1d(y_true, y_pred)
+    label_values = _labels_from_data(true, pred, None)
+    precision, recall, f1, support = _per_class_prf(true, pred, label_values)
+    names = (
+        list(target_names)
+        if target_names is not None
+        else [str(v) for v in label_values]
+    )
+    report: dict[str, dict[str, float]] = {}
+    for i, name in enumerate(names[: len(label_values)]):
+        report[name] = {
+            "precision": float(precision[i]),
+            "recall": float(recall[i]),
+            "f1-score": float(f1[i]),
+            "support": float(support[i]),
+        }
+    report["accuracy"] = {
+        "precision": accuracy_score(true, pred),
+        "recall": accuracy_score(true, pred),
+        "f1-score": accuracy_score(true, pred),
+        "support": float(len(true)),
+    }
+    report["macro avg"] = {
+        "precision": float(np.mean(precision)),
+        "recall": float(np.mean(recall)),
+        "f1-score": float(np.mean(f1)),
+        "support": float(len(true)),
+    }
+    report["weighted avg"] = {
+        "precision": float(np.dot(precision, support) / support.sum())
+        if support.sum()
+        else 0.0,
+        "recall": float(np.dot(recall, support) / support.sum())
+        if support.sum()
+        else 0.0,
+        "f1-score": float(np.dot(f1, support) / support.sum())
+        if support.sum()
+        else 0.0,
+        "support": float(len(true)),
+    }
+    return report
+
+
+def classification_metrics(
+    y_true: Sequence[int] | np.ndarray,
+    y_pred: Sequence[int] | np.ndarray,
+) -> dict[str, float]:
+    return {
+        "accuracy": accuracy_score(y_true, y_pred),
+        "precision_macro": precision_score(y_true, y_pred, average="macro"),
+        "recall_macro": recall_score(y_true, y_pred, average="macro"),
+        "f1_macro": f1_score(y_true, y_pred, average="macro"),
+    }
+
+
+def mean_absolute_error(
+    y_true: Sequence[float] | np.ndarray, y_pred: Sequence[float] | np.ndarray
+) -> float:
+    true, pred = _check_1d(y_true, y_pred)
+    true_f = true.astype(float)
+    pred_f = pred.astype(float)
+    return float(np.mean(np.abs(true_f - pred_f)))
+
+
+def mean_squared_error(
+    y_true: Sequence[float] | np.ndarray, y_pred: Sequence[float] | np.ndarray
+) -> float:
+    true, pred = _check_1d(y_true, y_pred)
+    true_f = true.astype(float)
+    pred_f = pred.astype(float)
+    return float(np.mean((true_f - pred_f) ** 2))
+
+
+def root_mean_squared_error(
+    y_true: Sequence[float] | np.ndarray, y_pred: Sequence[float] | np.ndarray
+) -> float:
+    return float(np.sqrt(mean_squared_error(y_true, y_pred)))
+
+
+def r2_score(
+    y_true: Sequence[float] | np.ndarray, y_pred: Sequence[float] | np.ndarray
+) -> float:
+    true, pred = _check_1d(y_true, y_pred)
+    true_f = true.astype(float)
+    pred_f = pred.astype(float)
+    ss_res = float(np.sum((true_f - pred_f) ** 2))
+    ss_tot = float(np.sum((true_f - np.mean(true_f)) ** 2))
+    if ss_tot == 0.0:
+        return 1.0 if ss_res == 0.0 else 0.0
+    return float(1.0 - ss_res / ss_tot)
+
+
+def regression_metrics(
+    y_true: Sequence[float] | np.ndarray, y_pred: Sequence[float] | np.ndarray
+) -> dict[str, float]:
+    return {
+        "mae": mean_absolute_error(y_true, y_pred),
+        "mse": mean_squared_error(y_true, y_pred),
+        "rmse": root_mean_squared_error(y_true, y_pred),
+        "r2": r2_score(y_true, y_pred),
+    }
+
+
+def clustering_metrics(
+    X: np.ndarray, labels: np.ndarray, true_labels: np.ndarray | None = None
+) -> dict[str, float]:
+    from sklearn.metrics import adjusted_rand_score, silhouette_score
+
+    X_arr = np.asarray(X, dtype=float)
+    labels_arr = np.asarray(labels)
+    result: dict[str, float] = {}
+    if len(np.unique(labels_arr)) > 1 and len(np.unique(labels_arr)) < len(labels_arr):
+        result["silhouette"] = float(silhouette_score(X_arr, labels_arr))
+    else:
+        result["silhouette"] = float("nan")
+    if true_labels is not None:
+        result["adjusted_rand"] = float(
+            adjusted_rand_score(np.asarray(true_labels), labels_arr)
+        )
+    return result

@@ -1,0 +1,24 @@
+# IDE
+.idea/
+*.iml
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.build/
+.dist/
+build/
+dist/
+.venv/
+
+# Generated artifacts can be regenerated with `ml-lab all`.
+reports/figures/*.png
+reports/*.csv
+reports/*.json
+reports/report.md
+reports/eda_*.md
+
+# Local data
+data/*.csv
+!data/.gitkeep
